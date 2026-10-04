@@ -124,12 +124,8 @@ import ServiceManagement
           throw FanError("Quit Mac Fan Controller before repairing its helper.")
         }
         let hardware = try SMC()
-        let snapshot = try hardware.snapshot()
-        // Firmware sets its own non-zero targets in automatic mode; check modes only.
-        guard FanRelease.isReleased(
-          modes: snapshot.fans.map { Double($0.mode) }, unlock: hardware.number("Ftst"),
-          unlockWasReadable: false)
-        else { throw FanError("Repair aborted: fans must be in Apple automatic mode.") }
+        try AutomaticControlVerification.verify(
+          readNumber: hardware.number, allowMissingUnlock: true)
         let service = SMAppService.daemon(plistName: helperLabel + ".plist")
         if service.status != .notRegistered && service.status != .notFound {
           try await service.unregister()
