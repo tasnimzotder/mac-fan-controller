@@ -198,48 +198,48 @@ public final class SMC {
     }
     var errors: [String] = []
     let unlockWasReadable = number("Ftst") != nil
-    let readableTargets = (0..<Int(count)).filter { number("F\($0)Tg") != nil }
-    for id in 0..<Int(count) {
-      do {
-        let key = modeKey(id)
-        if number(key) == 1 { try writeNumber(key, 0) }
-      } catch { errors.append(error.localizedDescription) }
+    // Write automatic unconditionally: a manual-mode write issued moments earlier can
+    // still be settling (reads 0, then flips to 1), so "reads automatic" is not proof.
+    func releaseAll() {
+      for id in 0..<Int(count) {
+        do { try writeNumber(modeKey(id), 0) } catch { errors.append(error.localizedDescription) }
+      }
+      if unlockWasReadable && number("Ftst") != 0 {
+        do { try writeNumber("Ftst", 0) } catch { errors.append(error.localizedDescription) }
+      }
     }
-    if number("Ftst") == 1 {
-      do { try writeNumber("Ftst", 0) } catch { errors.append(error.localizedDescription) }
+    func released() -> Bool {
+      FanRelease.isReleased(
+        modes: (0..<Int(count)).map { self.number(self.modeKey($0)) },
+        unlock: self.number("Ftst"), unlockWasReadable: unlockWasReadable)
     }
-    // Mode and unlock writes settle asynchronously. Release every override before
-    // checking, so the thermal manager can finish handing control back to firmware.
-    let deadline = ProcessInfo.processInfo.systemUptime + 4
+    releaseAll()
+    // Mode and unlock writes settle asynchronously. Require the released state to hold
+    // for a full settle window, re-releasing if firmware applies a late manual write.
+    let deadline = ProcessInfo.processInfo.systemUptime + 6
+    var stableSince: TimeInterval?
     try FanReadback.wait(
       deadline: deadline,
       matches: {
-        (0..<Int(count)).allSatisfy { id in
-          guard let mode = self.number(self.modeKey(id)), mode == 0 || mode == 3 else {
-            return false
-          }
-          return true
-      } && (unlockWasReadable ? self.number("Ftst") == 0 : self.number("Ftst") != 1)
+        let now = ProcessInfo.processInfo.systemUptime
+        guard released() else {
+          stableSince = nil
+          releaseAll()
+          return false
+        }
+        if stableSince == nil { stableSince = now }
+        return now - stableSince! >= FanRelease.settleInterval
       }, failure: {
         var failures = errors
         for id in 0..<Int(count) {
-          if ![0.0, 3.0].contains(self.number(self.modeKey(id)) ?? -1) {
+          if !FanRelease.isAutomatic(self.number(self.modeKey(id))) {
             failures.append("Fan \(id + 1) automatic-mode readback failed.")
           }
         }
         if self.number("Ftst") == 1 { failures.append("Thermal-manager unlock is still held.") }
         return failures.isEmpty ? "Automatic-mode verification timed out." : failures.joined(separator: " ")
       })
-    // Never request zero RPM while manual mode is still settling.
-    for id in 0..<Int(count) {
-      if let target = number("F\(id)Tg"), target != 0 {
-        try writeNumber("F\(id)Tg", 0)
-      }
-    }
-    try FanReadback.wait(deadline: deadline, matches: {
-      readableTargets.allSatisfy { id in
-        self.number("F\(id)Tg") == 0
-      }
-    }, failure: { "Forced fan target clearing did not settle." })
+    // Targets are left alone: in automatic mode firmware owns F*Tg, and writing zero
+    // there can stop a fan if a late manual-mode write lands afterwards.
   }
 }

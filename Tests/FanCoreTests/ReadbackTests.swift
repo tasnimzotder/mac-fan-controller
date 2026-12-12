@@ -22,4 +22,16 @@ final class ReadbackTests: XCTestCase {
       matches: { XCTFail("cancelled request must not read hardware"); return true },
       failure: { "not settled" }))
   }
+  func testFirmwareOwnedTargetsDoNotBlockAutomaticRelease() {
+    // M2 Pro MacBook Pro under load: modes automatic, unlock released, firmware
+    // targets ~3,300 RPM. Release must not wait for zero targets.
+    XCTAssertTrue(FanRelease.isReleased(modes: [0, 0], unlock: 0, unlockWasReadable: true))
+    XCTAssertTrue(FanRelease.isReleased(modes: [3, 0], unlock: nil, unlockWasReadable: false))
+  }
+  func testManualModeOrHeldUnlockIsNotReleased() {
+    XCTAssertFalse(FanRelease.isReleased(modes: [0, 1], unlock: 0, unlockWasReadable: true))
+    XCTAssertFalse(FanRelease.isReleased(modes: [0, 0], unlock: 1, unlockWasReadable: true))
+    XCTAssertFalse(FanRelease.isReleased(modes: [nil], unlock: 0, unlockWasReadable: true))
+    XCTAssertFalse(FanRelease.isReleased(modes: [0], unlock: nil, unlockWasReadable: true))
+  }
 }

@@ -19,13 +19,25 @@ public enum FanAcquisition {
     }
     try check()
     if readMode() == 1 { return }
-    do {
-      try writeManual()
-      if readMode() == 1 { return }
-    } catch {}
+    // A mode write can settle asynchronously. Poll before falling back to the unlock key.
+    func writeAndSettle(_ window: TimeInterval) throws -> Bool {
+      do { try writeManual() } catch { return false }
+      let until = min(deadline, clock() + window)
+      while true {
+        if readMode() == 1 { return true }
+        guard clock() < until else { return false }
+        try check()
+        sleep(min(0.1, max(0, until - clock())))
+      }
+    }
+    if try writeAndSettle(FanRelease.settleInterval) { return }
     try check()
     guard let unlock = readUnlock() else {
-      throw FanError("Firmware refused manual mode and provides no fan-control unlock key.")
+      // No unlock key (e.g. M2 Pro on macOS 27): keep retrying the mode write.
+      while true {
+        try check()
+        if try writeAndSettle(FanRelease.settleInterval) { return }
+      }
     }
     try check()
     if unlock != 1 {

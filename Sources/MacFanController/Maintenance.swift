@@ -107,7 +107,7 @@ import ServiceManagement
     }
     do {
       try SMC().restoreAutomatic()
-      print("Apple automatic modes, zero targets, and unlock release verified.")
+      print("Apple automatic modes and unlock release verified.")
     } catch {
       fputs("Automatic recovery failed: \(error.localizedDescription)\n", stderr)
       exit(1)
@@ -125,9 +125,10 @@ import ServiceManagement
         }
         let hardware = try SMC()
         let snapshot = try hardware.snapshot()
-        guard snapshot.fans.allSatisfy({ $0.mode == 0 || $0.mode == 3 }),
-          snapshot.fans.allSatisfy({ hardware.number("F\($0.id)Tg") == 0 }),
-          hardware.number("Ftst") != 1
+        // Firmware sets its own non-zero targets in automatic mode; check modes only.
+        guard FanRelease.isReleased(
+          modes: snapshot.fans.map { Double($0.mode) }, unlock: hardware.number("Ftst"),
+          unlockWasReadable: false)
         else { throw FanError("Repair aborted: fans must be in Apple automatic mode.") }
         let service = SMAppService.daemon(plistName: helperLabel + ".plist")
         if service.status != .notRegistered && service.status != .notFound {

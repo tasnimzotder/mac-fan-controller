@@ -16,3 +16,14 @@ public enum FanReadback {
     }
   }
 }
+
+/// Apple automatic is verified by fan modes and the unlock key only. Targets are not
+/// part of it: in automatic mode firmware writes its own non-zero F*Tg values.
+public enum FanRelease {
+  /// Mode writes can land up to about a second after the SMC call returns.
+  public static let settleInterval: TimeInterval = 1.5
+  public static func isAutomatic(_ mode: Double?) -> Bool { mode == 0 || mode == 3 }
+  public static func isReleased(modes: [Double?], unlock: Double?, unlockWasReadable: Bool) -> Bool {
+    modes.allSatisfy(isAutomatic) && (unlockWasReadable ? unlock == 0 : unlock != 1)
+  }
+}
