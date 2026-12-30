@@ -5,12 +5,13 @@ version=$(cat VERSION)
 build_version=${MFC_BUILD_NUMBER:-${version%%-*}}
 configuration=${MFC_BUILD_CONFIGURATION:-release}
 sign_identity=${MFC_SIGN_IDENTITY:--}
-swift build -c "$configuration" --arch arm64 -Xswiftc -warnings-as-errors
+./tools/build-blood-helper.sh
+swift build --product mac-fan-controller -c "$configuration" --arch arm64 -Xswiftc -warnings-as-errors
 binary_dir=$(swift build -c "$configuration" --arch arm64 --show-bin-path)
 app="dist/Mac Fan Controller.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Library/LaunchDaemons"
 cp "$binary_dir/mac-fan-controller" "$app/Contents/MacOS/"
-cp "$binary_dir/mfc-helper" "$app/Contents/MacOS/"
+cp ".build/blood-helper/mfc-helper" "$app/Contents/MacOS/"
 if [ -f assets/AppIcon.icns ]; then cp assets/AppIcon.icns "$app/Contents/Resources/"; fi
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -24,7 +25,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleShortVersionString</key><string>$version</string>
 <key>CFBundleVersion</key><string>$build_version</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
-<key>LSMinimumSystemVersion</key><string>13.0</string>
+<key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

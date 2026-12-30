@@ -54,6 +54,10 @@ jobs:
           set -euo pipefail
           python3 -m unittest discover -s tests-release -v
           swift test -Xswiftc -warnings-as-errors
+      - name: Verify Blood toolchain and run control parity tests
+        run: |
+          tools/setup-blood.sh
+          tools/test-blood.sh
       - name: Build and verify app and DMG
         run: |
           set -euo pipefail

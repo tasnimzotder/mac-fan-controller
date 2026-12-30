@@ -11,8 +11,8 @@ cat > "$out/module.modulemap" <<'MAP'
 module CSMC { header "CSMC.h" export * }
 module BloodCooling { header "cooling.h" export * }
 MAP
-clang -O2 -I "$out" -c Sources/CSMC/smc.c -o "$out/smc.o"
-swiftc -O -warnings-as-errors -D BLOOD_ENGINE -I "$out" \
+clang -target arm64-apple-macos15.0 -O2 -I "$out" -c Sources/CSMC/smc.c -o "$out/smc.o"
+swiftc -target arm64-apple-macos15.0 -O -warnings-as-errors -D BLOOD_ENGINE -I "$out" \
   Sources/FanCore/{Models,SMC,Signing,ControlCancellation}.swift \
   cooling/{BloodSession,Hardware}.swift Sources/FanHelper/main.swift \
   "$out/smc.o" "$out/libcooling.a" -framework IOKit -o "$out/mfc-helper"

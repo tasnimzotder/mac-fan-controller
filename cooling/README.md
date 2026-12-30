@@ -1,12 +1,12 @@
 # Blood fan-control engine
 
-The experimental helper links Blood 0.0.28 statically. Blood owns the control
+The packaged helper links Blood 0.0.28 statically. Blood owns the control
 curves, PID and telemetry, input validation, heartbeat, override lifecycle,
 acquisition, target verification and automatic recovery. Swift owns XPC,
 peer authentication, the cancellation lock, clock, SMC key access and encoding,
 marker file I/O, and translation to the existing JSON protocol. The menu app,
-history database, and installation tools remain Swift. The normal SwiftPM build
-continues to use the Swift engine.
+history database, and installation tools remain Swift. The standalone SwiftPM build retains the Swift reference engine.
+The packaged app and DMG use the Blood helper.
 
 ## Local checks
 
@@ -32,8 +32,7 @@ including the C call. Blood reuses a fixed buffer. Swift constructs target
 dictionaries and telemetry. This excludes hardware, XPC and the UI.
 
 The build script creates and checks `.build/blood-helper/mfc-helper`. It does
-not install, register or launch it. This standalone build has not been tested
-with privileged hardware access. An installed app needs a matched, signed
+not install, register or launch it. The development build passed a live Performance and release check on M2 Pro. An installed app needs a matched, signed
 bundle and a fresh helper registration.
 
 ## Session contract
