@@ -1,0 +1,26 @@
+namespace cooling
+
+test "no targets on automatic, malformed input or interrupted sampling" {
+    let state = Controller {}
+    let fans = [Fan { low: 2000.0, high: 6000.0, rpm: 2300.0 }]
+    assert step(mut state, mut fans, 1, 0.0, 65.0, 0) == 1
+    assert fans[0].target == 3500.0
+    assert step(mut state, mut fans, 1, 7.0, 65.0, 0) == 0
+    assert state.mode == 0
+    assert step(mut state, mut fans, 0, 8.0, 65.0, 0) == 0
+    assert step(mut state, mut fans, 2, 9.0, 125.0, 0) == 0
+    assert step(mut state, mut fans, 9, 10.0, 65.0, 0) == 0
+    fans[0].manual = 1.1
+    assert step(mut state, mut fans, 5, 11.0, 65.0, 0) == 0
+    fans[0].high = 1900.0
+    assert step(mut state, mut fans, 4, 12.0, 65.0, 0) == 0
+}
+
+test "temperature and pressure independently override manual minimum" {
+    let state = Controller {}
+    let fans = [Fan { low: 2000.0, high: 6000.0, rpm: 2300.0 }]
+    assert step(mut state, mut fans, 5, 0.0, 95.0, 0) == 1
+    assert fans[0].target == 6000.0
+    assert step(mut state, mut fans, 5, 1.0, 50.0, 2) == 1
+    assert fans[0].target == 6000.0
+}

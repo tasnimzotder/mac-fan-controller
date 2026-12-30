@@ -1,0 +1,119 @@
+namespace cooling
+
+@repr(C) @derive(Copy) pub struct Controller {
+    mode: u32 = 0
+    time: f64 = 0.0
+    filtered: f64 = 0.0
+    integral: f64 = 0.0
+    rate: f64 = 0.0
+    demand: f64 = 0.0
+}
+
+@repr(C) @derive(Copy) pub struct Fan {
+    low: f64
+    high: f64
+    rpm: f64
+    manual: f64 = 0.0
+    target: f64 = 0.0
+    cooling: f64 = -1.0
+}
+
+// IDs match the Swift bridge: automatic, performance, balanced, quiet, turbo, manual.
+priv fn curve(mode: u32, t: f64) -> f64 {
+    if mode == 1 {
+        return interpolate(t, [(40.0,0.15),(50.0,0.30),(60.0,0.55),(70.0,0.80),(80.0,1.0)])
+    }
+    if mode == 2 {
+        return interpolate(t, [(40.0,0.05),(50.0,0.10),(60.0,0.25),(70.0,0.50),(80.0,0.75),(90.0,1.0)])
+    }
+    interpolate(t, [(50.0,0.0),(65.0,0.15),(75.0,0.35),(85.0,0.70),(92.0,1.0)])
+}
+
+priv fn interpolate(t: f64, points: [(f64,f64)]) -> f64 {
+    let prev = points[0]
+    if t <= prev.0 { return prev.1 }
+    for point in points {
+        if t <= point.0 {
+            return prev.1 + (t - prev.0) / (point.0 - prev.0) * (point.1 - prev.1)
+        }
+        prev = point
+    }
+    1.0
+}
+
+priv fn feedback(mut s: Controller, raw: f64, dt: f64, delivered: f64, emergency: bool) -> f64 {
+    let (setpoint,kp,ki,kd): (f64,f64,f64,f64) = match s.mode {
+        1 => (65.0,0.012,0.0008,0.025),
+        2 => (75.0,0.010,0.0006,0.020),
+        _ => (82.0,0.008,0.0004,0.015),
+    }
+    let old = s.filtered
+    let tau: f64 = if raw > old { 2.0 } else { 10.0 }
+    s.filtered = old + (raw - old) * (1.0 - std.f64.exp(-dt / tau))
+    let baseline = curve(s.mode, std.f64.max(raw, s.filtered))
+    let err = s.filtered - setpoint
+    let slope = (s.filtered - old) / dt
+    s.rate += (slope - s.rate) * (1.0 - std.f64.exp(-dt / 3.0))
+    let delta = ki * (err + (old - setpoint)) * 0.5 * dt
+    let candidate = std.f64.clamp(s.integral + delta, 0.0, 0.20)
+    let p = kp * err
+    let d = kd * s.rate
+    let correction = p + candidate + d
+    let saturated = baseline + correction >= 1.0 || correction >= 0.35
+    if emergency {
+        s.integral = 0.0
+    } else if delta <= 0.0 || (!saturated && s.demand <= delivered + 0.04) {
+        s.integral = candidate
+    }
+    s.demand = std.f64.min(1.0, baseline + std.f64.clamp(p + s.integral + d, 0.0, 0.35))
+    s.demand
+}
+
+// A zero result (including a foreign-call trap) never authorizes a write.
+// Keep one ordered fan array per controller. Reset on topology or sensor loss.
+@export("mfc_step")
+pub fn step(mut state: Controller, mut fans: [Fan], mode: u32, time: f64, temp: f64, pressure: u32) -> i32 {
+    let changed = state.mode != mode
+    let dt = if changed { 1.0 } else { time - state.time }
+    if mode == 0 || mode > 5 || fans.len() == 0 || fans.len() > 9 ||
+        !time.is_finite() || time < 0.0 || !(dt > 0.0 && dt <= 6.0) || !(temp > 0.0 && temp < 125.0) {
+        state = Controller {}
+        return 0
+    }
+    let delivered: f64 = 1.0
+    for f in fans {
+        if !(f.low > 0.0 && f.low < f.high && f.high < 15000.0 && f.rpm >= 0.0 && f.rpm < 15000.0) ||
+            (mode == 5 && !(f.manual >= 0.0 && f.manual <= 1.0)) {
+            state = Controller {}
+            return 0
+        }
+        if !changed {
+            delivered = std.f64.min(delivered, (f.target - f.low) / (f.high - f.low))
+        }
+    }
+    if changed { state = Controller { mode, filtered: temp } }
+    state.time = time
+    let emergency = temp >= 95.0 || pressure >= 2
+    let demand = if mode <= 3 { feedback(mut state, temp, dt, delivered, emergency) } else { 1.0 }
+    for fan in mut fans {
+        let amount = if mode == 5 { fan.manual } else { demand }
+        let desired = if emergency { fan.high } else { fan.low + (fan.high - fan.low) * amount }
+        let previous = if changed { std.f64.max(fan.low,fan.rpm) } else { fan.target }
+        let target = desired
+        if changed { fan.cooling = -1.0 }
+        if !emergency && mode != 4 && !(changed && desired <= previous) {
+            if desired < previous - 150.0 {
+                if fan.cooling < 0.0 { fan.cooling = time }
+                target = if time - fan.cooling < 15.0 { previous }
+                    else { std.f64.max(desired,previous - 100.0 * dt) }
+            } else {
+                fan.cooling = -1.0
+                if desired > previous + 150.0 {
+                    target = std.f64.min(desired,previous + 1200.0 * dt)
+                } else if !changed { target = previous }
+            }
+        }
+        fan.target = std.f64.clamp(std.f64.round(target), fan.low, fan.high)
+    }
+    1
+}
