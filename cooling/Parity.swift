@@ -3,10 +3,12 @@ import Foundation
 // Replay identical samples without importing the SMC driver or contacting the helper.
 @main enum Parity {
   static func main() throws {
+    if CommandLine.arguments.dropFirst().first == "--bench" { try benchmark(); return }
     if CommandLine.arguments.count == 2 {
       try replay(CommandLine.arguments[1])
       return
     }
+    sessions()
     var reference = FanController()
     var state = cooling_Controller()
     var fans = [(2317.0, 6800.0), (1400.0, 5400.0)].map { low, high in
@@ -34,6 +36,20 @@ import Foundation
           let result = mfc_step(&state, &fans, size, UInt32(id), time, temp, UInt32(pressure))
           precondition(blood_last_trap_code() == 0)
           precondition(result == (expected == nil ? 0 : 1))
+          if let pid = reference.telemetry {
+            let pairs = [(state.raw, pid.rawTemperature), (state.filtered, pid.temperature),
+              (state.interval, pid.sampleInterval), (state.setpoint, pid.setpoint),
+              (state.kp, pid.kp), (state.ki, pid.ki), (state.kd, pid.kd),
+              (state.proportional, pid.proportional), (state.integral, pid.integral),
+              (state.derivative, pid.derivative), (state.rate, pid.temperatureRate),
+              (state.baseline, pid.baseline), (state.correction, pid.correction),
+              (state.requested, pid.demand)]
+            guard pairs.allSatisfy({ abs($0.0 - $0.1) < 1e-9 }),
+              state.emergency == pid.emergency, state.output_limited == pid.outputLimited,
+              state.integration_limited == pid.integrationLimited else {
+              fatalError("PID mismatch at sample \(count) in \(mode)")
+            }
+          }
           if let expected {
             for j in fans.indices {
               guard expected[j] == fans[j].target else {

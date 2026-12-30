@@ -1,5 +1,7 @@
 import Darwin
+#if !BLOOD_ENGINE
 import FanCore
+#endif
 import Foundation
 import MachO
 import OSLog

@@ -1,12 +1,26 @@
 namespace cooling
 
-@repr(C) @derive(Copy) pub struct Controller {
+@repr(C) pub struct Controller {
     mode: u32 = 0
     time: f64 = 0.0
     filtered: f64 = 0.0
     integral: f64 = 0.0
     rate: f64 = 0.0
     demand: f64 = 0.0
+    raw: f64 = 0.0
+    interval: f64 = 0.0
+    setpoint: f64 = 0.0
+    kp: f64 = 0.0
+    ki: f64 = 0.0
+    kd: f64 = 0.0
+    baseline: f64 = 0.0
+    proportional: f64 = 0.0
+    derivative: f64 = 0.0
+    correction: f64 = 0.0
+    integration_limited: bool = false
+    output_limited: bool = false
+    emergency: bool = false
+    requested: f64 = 0.0
 }
 
 @repr(C) @derive(Copy) pub struct Fan {
@@ -65,7 +79,21 @@ priv fn feedback(mut s: Controller, raw: f64, dt: f64, delivered: f64, emergency
     } else if delta <= 0.0 || (!saturated && s.demand <= delivered + 0.04) {
         s.integral = candidate
     }
-    s.demand = std.f64.min(1.0, baseline + std.f64.clamp(p + s.integral + d, 0.0, 0.35))
+    s.raw = raw
+    s.interval = dt
+    s.setpoint = setpoint
+    s.kp = kp
+    s.ki = ki
+    s.kd = kd
+    s.baseline = baseline
+    s.proportional = p
+    s.derivative = d
+    s.correction = std.f64.clamp(p + s.integral + d, 0.0, 0.35)
+    s.integration_limited = emergency || (delta > 0.0 && (candidate >= 0.20 || saturated || s.demand > delivered + 0.04))
+    s.output_limited = saturated
+    s.emergency = emergency
+    s.demand = std.f64.min(1.0, baseline + s.correction)
+    s.requested = if emergency { 1.0 } else { s.demand }
     s.demand
 }
 
@@ -73,6 +101,10 @@ priv fn feedback(mut s: Controller, raw: f64, dt: f64, delivered: f64, emergency
 // Keep one ordered fan array per controller. Reset on topology or sensor loss.
 @export("mfc_step")
 pub fn step(mut state: Controller, mut fans: [Fan], mode: u32, time: f64, temp: f64, pressure: u32) -> i32 {
+    calculate(mut state, mut fans, mode, time, temp, pressure)
+}
+
+priv fn calculate(mut state: Controller, mut fans: [Fan], mode: u32, time: f64, temp: f64, pressure: u32) -> i32 {
     let changed = state.mode != mode
     let dt = if changed { 1.0 } else { time - state.time }
     if mode == 0 || mode > 5 || fans.len() == 0 || fans.len() > 9 ||

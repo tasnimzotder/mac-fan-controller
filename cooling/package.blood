@@ -1,5 +1,5 @@
 Package {
     name: "cooling"
     version: "0.1.0"
-    ffi: Ffi { symbols: ["mfc_step"] }
+    ffi: Ffi { symbols: ["mfc_step", "mfc_session", "mfc_verify"] }
 }

@@ -1,27 +1,55 @@
-# Blood cooling engine
+# Blood fan-control engine
 
-Experimental port of the RPM decision logic in FanController and ThermalPID.
-The installed app still uses Swift. This package has no hardware access.
+The experimental helper links Blood 0.0.28 statically. Blood owns the control
+curves, PID and telemetry, input validation, heartbeat, override lifecycle,
+acquisition, target verification and automatic recovery. Swift owns XPC,
+peer authentication, the cancellation lock, clock, SMC key access and encoding,
+marker file I/O, and translation to the existing JSON protocol. The menu app,
+history database, and installation tools remain Swift. The normal SwiftPM build
+continues to use the Swift engine.
 
-Run `tools/test-blood.sh` from the repository root with Blood 0.0.28 on PATH
-and the macOS Swift toolchain. The script also recognizes a toolchain extracted
-under `.build/blood-tool`. It tests the package, builds a dynamic library and
-C header, then compiles a Swift comparison program against the original sources.
+## Local checks
 
-For Performance replay, pass a file containing one JSON snapshot per line from
-the app's read-only `--probe` command. Use consecutive readings at intervals
-of six seconds or less. Both engines start fresh, so the comparison checks
-their decisions against each other, independent of the running helper's history.
+From the repository root on Apple Silicon, put Blood 0.0.28 on PATH or extract
+the toolchain into `.build/blood-tool`. Use the macOS Swift toolchain.
 
-## Integration contract
+```sh
+tools/test-blood.sh
+tools/test-blood.sh --bench
+tools/test-blood.sh path/to/samples.ndjson
+tools/build-blood-helper.sh
+```
 
-- Initialize a zeroed controller and keep a stable, ordered fan array. Refresh
-  limits, current RPM and manual fractions each sample. Preserve target and
-  cooling fields between calls. Reset on topology changes or sensor loss.
-- Supply the hottest valid CPU/GPU temperature, thermal pressure and sample
-  time in seconds. The host must verify freshness and sensor completeness.
-- Mode IDs 0 through 5 correspond to automatic, performance, balanced, quiet,
-  turbo and manual. Only use targets on return value 1 with zero trap code.
-  Otherwise discard all outputs, reset state and return to Apple automatic.
-- XPC, hardware validation, watchdog, restore, PID telemetry, storage and
-  SwiftUI remain outside this library. No production build links it.
+The tests link a dynamic Blood library to Swift and run the two controllers
+with identical simulated inputs. No SMC driver is linked into the comparison
+program. The optional file contains one JSON snapshot per line from the app's
+read-only `--probe` command, in order, at intervals of six seconds or less.
+Both controllers replay Performance from a cold start.
+
+The benchmark reports the median of seven runs after warmup, alternating
+execution order. It measures target calculation for two fans and one sensor,
+including the C call. Blood reuses a fixed buffer. Swift constructs target
+dictionaries and telemetry. This excludes hardware, XPC and the UI.
+
+The build script creates and checks `.build/blood-helper/mfc-helper`. It does
+not install, register or launch it. This standalone build has not been tested
+with privileged hardware access. An installed app needs a matched, signed
+bundle and a fresh helper registration.
+
+## Session contract
+
+The host serializes calls. A zeroed session starts idle. Seed both ownership
+and recovery from the durable marker on startup. Use one ordered array of
+fans per session. Each action returned by `mfc_session` must be acknowledged
+with that same code, fresh monotonic time, and the I/O result. See the constants
+in `session.blood` and the matching Action enum in `BloodSession.swift`.
+A zero return or foreign-call trap never authorizes a write. Only TARGET
+requests an RPM write, with the effective target after fresh sensor checks.
+
+A disconnect, invalid sample or expired heartbeat initiates restoration when
+the session owns control. Restore writes automatic mode to every fan, then
+the engine requires 1.5 seconds of stable readback before requesting marker
+removal. A failed restore or marker removal stays pending for subsequent ticks.
+Missing unlock is represented as -1. The separate read-only `mfc_verify`
+function checks mode, target and unlock for maintenance. The installed
+maintenance CLI still uses its Swift verifier.
