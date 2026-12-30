@@ -21,9 +21,11 @@ SMC access is undocumented and can change with firmware/macOS. There is no chip-
 
 ## Build and run
 
-Requires macOS, Xcode or Command Line Tools with Swift 5.9+, and Apple Silicon. The native UI uses APIs available on macOS 13+, while fan control is gated by runtime hardware capabilities and sensor availability. No Node, Rust, external Swift package, or network service is required at runtime.
+Requires Apple Silicon, macOS 15 or newer, Xcode or Command Line Tools with Swift 5.9+, and Blood 0.0.28 at build time. The [Blood control engine](cooling/README.md) links statically into the helper. For macOS 13 and 14 use [v0.1.8-alpha](https://github.com/tasnimzotder/mac-fan-controller/releases/tag/v0.1.8-alpha). No Node, Rust, external Swift package, or network service is required at runtime.
 
 ```sh
+tools/setup-blood.sh  # download and verify the pinned compiler
+tools/test-blood.sh   # compare the engines without accessing hardware
 make test
 make build
 make dev       # real read-only monitoring; control remains Apple automatic

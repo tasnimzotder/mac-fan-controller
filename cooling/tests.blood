@@ -1,0 +1,56 @@
+namespace cooling
+
+test "no targets on automatic, malformed input or interrupted sampling" {
+    let state = Controller {}
+    let fans = [Fan { low: 2000.0, high: 6000.0, rpm: 2300.0 }]
+    assert step(mut state, mut fans, 1, 0.0, 65.0, 0) == 1
+    assert fans[0].target == 3500.0
+    assert step(mut state, mut fans, 1, 7.0, 65.0, 0) == 0
+    assert state.mode == 0
+    assert step(mut state, mut fans, 0, 8.0, 65.0, 0) == 0
+    assert step(mut state, mut fans, 2, 9.0, 125.0, 0) == 0
+    assert step(mut state, mut fans, 9, 10.0, 65.0, 0) == 0
+    fans[0].manual = 1.1
+    assert step(mut state, mut fans, 5, 11.0, 65.0, 0) == 0
+    fans[0].high = 1900.0
+    assert step(mut state, mut fans, 4, 12.0, 65.0, 0) == 0
+}
+
+test "temperature and pressure independently override manual minimum" {
+    let state = Controller {}
+    let fans = [Fan { low: 2000.0, high: 6000.0, rpm: 2300.0 }]
+    assert step(mut state, mut fans, 5, 0.0, 95.0, 0) == 1
+    assert fans[0].target == 6000.0
+    assert step(mut state, mut fans, 5, 1.0, 50.0, 2) == 1
+    assert fans[0].target == 6000.0
+}
+
+test "release proof requires complete automatic readbacks" {
+    let fans = [Reading { mode: 0.0, target: 2500.0, maximum: 6800.0 },
+                Reading { mode: 3.0, target: 0.0, maximum: 6800.0 }]
+    assert verify(2.0, 0.0, false, fans)
+    assert !verify(3.0, 0.0, false, fans)
+    assert !verify(2.0, 1.0, true, fans)
+    assert !verify(2.0, -1.0, false, fans)
+    assert verify(2.0, -1.0, true, fans)
+    fans[1].target = 7000.0
+    assert !verify(2.0, 0.0, false, fans)
+    fans[1].target = 100.0
+    fans[1].mode = 1.0
+    assert !verify(2.0, 0.0, false, fans)
+}
+
+test "status is read only and interruption after marker triggers restore" {
+    let s = Session {}
+    let fans = [Fan { low: 2000.0, high: 6000.0, rpm: 2300.0 }]
+    let sensors = [60.0f64, 70.0]
+    let reads = [Reading { mode: 0.0, target: 0.0, maximum: 6000.0 }]
+    assert session(mut s, Input {}, 1, mut fans, sensors, reads, 1.0) == SAMPLE
+    assert session(mut s, Input { reply: SAMPLE }, 1, mut fans, sensors, reads, 1.0) == MARK
+    assert s.controller.raw == 70.0
+    assert session(mut s, Input { reply: STATUS }, 0, mut fans, sensors, reads, 1.0) == DONE
+    assert s.action == MARK
+    assert session(mut s, Input { reply: MARK, cancelled: true }, 1, mut fans, sensors, reads, 1.0) == RESTORE
+    assert s.recovery
+    assert s.mode == 0
+}

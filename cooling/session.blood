@@ -1,0 +1,261 @@
+namespace cooling
+
+// The caller performs one I/O action at a time and echoes its code in reply.
+// Zero is reserved for traps and protocol errors.
+pub const DONE: i32 = 1
+pub const SAMPLE: i32 = 2
+pub const MARK: i32 = 3
+pub const READ_MODE: i32 = 4
+pub const MANUAL: i32 = 5
+pub const UNLOCK: i32 = 6
+pub const REFRESH: i32 = 7
+pub const TARGET: i32 = 8
+pub const READ_TARGET: i32 = 9
+pub const RESTORE: i32 = 10
+pub const READ_RELEASE: i32 = 11
+pub const CLEAR: i32 = 12
+
+@repr(C) pub struct Session {
+    controller: Controller = Controller {}
+    action: i32 = 0
+    mode: u32 = 0
+    owned: bool = false
+    recovery: bool = false
+    failed: bool = false
+    command: bool = false
+    heartbeat: f64 = 0.0
+    started: f64 = 0.0
+    deadline: f64 = 0.0
+    stable: f64 = -1.0
+    count: u64 = 0
+    index: u64 = 0
+    effective: f64 = 0.0
+    wait: f64 = 0.0
+    attempted: bool = false
+    unlocked: bool = false
+    settle: f64 = 0.0
+    require_unlock: bool = false
+}
+
+@repr(C) @derive(Copy) pub struct Input {
+    reply: i32 = 0
+    ok: bool = true
+    cancelled: bool = false
+    now: f64 = 0.0
+    sample_time: f64 = 0.0
+    age: f64 = 0.0
+    pressure: u32 = 0
+    complete: bool = true
+    manual_count: u64 = 0
+    unlock: f64 = -1.0
+}
+
+@repr(C) @derive(Copy) pub struct Reading {
+    mode: f64
+    target: f64
+    maximum: f64
+}
+
+priv fn automatic(mode: f64) -> bool { mode == 0.0 || mode == 3.0 }
+
+@export("mfc_verify")
+pub fn verify(count: f64, unlock: f64, allow_missing: bool, readings: [Reading]) -> bool {
+    if count != readings.len().to_f64() || count > 9.0 ||
+        !(unlock == 0.0 || (allow_missing && unlock == -1.0)) { return false }
+    for r in readings {
+        if !automatic(r.mode) || !(r.maximum > 0.0 && r.maximum <= 15000.0 &&
+            r.target >= 0.0 && r.target <= r.maximum) { return false }
+    }
+    true
+}
+
+pub const TICK: i32 = -1
+pub const DISCONNECT: i32 = -2
+pub const STATUS: i32 = -3
+
+priv fn hottest(input: Input, temperatures: [f64]) -> f64 {
+    if !input.complete || !(input.age > -2.0 && input.age < 6.0) { return 0.0 }
+    let peak: f64 = 0.0
+    for t in temperatures {
+        if !(t > 0.0 && t < 125.0) { return 0.0 }
+        peak = std.f64.max(peak, t)
+    }
+    peak
+}
+
+priv fn release(mut s: Session, input: Input, force: bool, failure: bool) -> i32 {
+    s.mode = 0
+    s.controller = Controller {}
+    s.failed = failure
+    if !force && !s.owned && !s.recovery { return DONE }
+    s.recovery = true
+    s.stable = -1.0
+    s.deadline = input.now + 6.0
+    s.require_unlock = input.unlock != -1.0
+    RESTORE
+}
+
+priv fn restoring(mut s: Session, input: Input, readings: [Reading], count: f64) -> i32 {
+    if input.reply == CLEAR {
+        if input.ok {
+            s.owned = false
+            s.recovery = false
+            s.count = 0
+        } else { s.failed = true }
+        return DONE
+    }
+    if input.now >= s.deadline {
+        s.failed = true
+        return DONE
+    }
+    if input.reply == RESTORE { return READ_RELEASE }
+    if input.unlock != -1.0 { s.require_unlock = true }
+    let released = input.ok && count == readings.len().to_f64() && count <= 9.0 &&
+        count >= s.count.to_f64() &&
+        (input.unlock == 0.0 || (!s.require_unlock && input.unlock == -1.0))
+    for r in readings { if !automatic(r.mode) { released = false } }
+    if !released {
+        s.stable = -1.0
+        s.wait = 0.1
+        return RESTORE
+    }
+    if s.stable < 0.0 { s.stable = input.now }
+    if input.now - s.stable >= 1.5 { return CLEAR }
+    s.wait = 0.1
+    READ_RELEASE
+}
+
+priv fn start_fan(mut s: Session) -> i32 {
+    s.attempted = false
+    s.unlocked = false
+    s.settle = 0.0
+    READ_MODE
+}
+
+priv fn acquire(mut s: Session, input: Input, mode: f64) -> i32 {
+    if input.reply == UNLOCK {
+        if !input.ok { return release(mut s, input, false, true) }
+        s.unlocked = true
+        s.settle = input.now + 3.0
+        return READ_MODE
+    }
+    if input.reply == MANUAL {
+        s.attempted = true
+        if input.ok && !s.unlocked { s.settle = input.now + 1.5 }
+        if !input.ok && (s.unlocked || input.unlock == -1.0) { s.wait = 0.1 }
+        return READ_MODE
+    }
+    if !input.ok || !(mode == 0.0 || mode == 1.0 || mode == 3.0) {
+        return release(mut s, input, false, true)
+    }
+    if mode == 1.0 { return REFRESH }
+    if input.now < s.settle {
+        s.wait = std.f64.min(0.1, s.settle - input.now)
+        return READ_MODE
+    }
+    if !s.attempted || input.unlock == -1.0 { return MANUAL }
+    if !s.unlocked && input.unlock != 1.0 { return UNLOCK }
+    s.unlocked = true
+    s.wait = 0.1
+    MANUAL
+}
+
+priv fn advance(mut s: Session, input: Input, mode: u32, mut fans: [Fan],
+                temperatures: [f64], readings: [Reading], count: f64) -> i32 {
+    if !input.now.is_finite() || input.now < 0.0 { return 0 }
+    if input.reply == DISCONNECT { return release(mut s, input, false, false) }
+    if input.reply == TICK && input.cancelled && s.owned && !s.recovery {
+        return release(mut s, input, false, true)
+    }
+    if s.action > DONE && input.reply != s.action { return release(mut s, input, false, true) }
+    if input.reply == RESTORE || input.reply == READ_RELEASE || input.reply == CLEAR {
+        return restoring(mut s, input, readings, count)
+    }
+    if input.reply == MARK && input.ok { s.owned = true }
+    if input.cancelled && !(input.reply == 0 && mode == 0) && input.reply != TICK { return release(mut s, input, false, true) }
+    if input.reply == 0 || input.reply == TICK {
+        s.command = input.reply == 0
+        if s.command && mode == 0 { return release(mut s, input, true, false) }
+        if s.recovery { return release(mut s, input, false, s.command) }
+        if s.command {
+            if mode > 5 { return release(mut s, input, false, true) }
+            s.mode = mode
+            s.started = input.now
+        } else {
+            if s.mode == 0 { return DONE }
+            let elapsed = input.now - s.heartbeat
+            if elapsed < 0.0 || elapsed >= 8.0 { return release(mut s, input, false, false) }
+        }
+        return SAMPLE
+    }
+    if input.reply == SAMPLE {
+        let peak = hottest(input, temperatures)
+        if (s.mode == 5 && input.manual_count != fans.len()) ||
+            !input.ok || count != fans.len().to_f64() || (s.owned && s.count != fans.len()) ||
+            calculate(mut s.controller, mut fans, s.mode, input.sample_time, peak, input.pressure) != 1 {
+            return release(mut s, input, false, true)
+        }
+        s.count = fans.len()
+        s.index = 0
+        if !s.owned { return MARK }
+        s.deadline = input.now + 10.0
+        return start_fan(mut s)
+    }
+    if input.reply == MARK {
+        if !input.ok { return release(mut s, input, false, true) }
+        s.owned = true
+        s.deadline = input.now + 10.0
+        return start_fan(mut s)
+    }
+    let readback = input.reply == READ_TARGET
+    let limit = if readback { s.deadline + 2.0 } else { s.deadline }
+    if count != s.count.to_f64() || input.now >= limit || s.index >= fans.len() || fans.len() != s.count {
+        return release(mut s, input, false, true)
+    }
+    if input.reply == REFRESH {
+        let peak = hottest(input, temperatures)
+        let f = fans[s.index]
+        if !input.ok || peak == 0.0 || count != s.count.to_f64() ||
+            !(f.low > 0.0 && f.high < 15000.0 && f.low < f.high &&
+              f.target >= f.low && f.target <= f.high) {
+            return release(mut s, input, false, true)
+        }
+        s.effective = if peak >= 95.0 || input.pressure >= 2 { f.high } else { f.target }
+        return TARGET
+    }
+    if input.reply == TARGET {
+        if !input.ok { return release(mut s, input, false, true) }
+        return READ_TARGET
+    }
+    if readback {
+        if !input.ok || readings.len() != s.count || readings[s.index].mode != 1.0 ||
+            !(std.f64.abs(readings[s.index].target - s.effective) < 100.0) {
+            s.wait = 0.1
+            return READ_TARGET
+        }
+        s.index += 1
+        if s.index < s.count {
+            if input.now >= s.deadline { return release(mut s, input, false, true) }
+            return start_fan(mut s)
+        }
+        if s.command {
+            s.heartbeat = input.now
+            if input.now - s.started >= 6.0 { s.controller = Controller {} }
+        }
+        s.failed = false
+        return DONE
+    }
+    let current = if readings.len() == s.count { readings[s.index].mode } else { -1.0 }
+    acquire(mut s, input, current)
+}
+
+@export("mfc_session")
+pub fn session(mut s: Session, input: Input, mode: u32, mut fans: [Fan],
+               temperatures: [f64], readings: [Reading], count: f64) -> i32 {
+    if input.reply == STATUS { return DONE }
+    if s.action <= DONE && input.reply > 0 { return 0 }
+    s.wait = 0.0
+    let next = advance(mut s, input, mode, mut fans, temperatures, readings, count)
+    s.action = next
+    next
+}

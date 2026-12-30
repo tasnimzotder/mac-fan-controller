@@ -5,7 +5,6 @@ public protocol FanHardware: AnyObject {
   func apply(_ targets: [Int: Double]) throws
   func restoreAutomatic() throws
 }
-extension SMC: FanHardware {}
 
 /// Serialized by the helper's queue. Hardware access and recovery are injectable for tests.
 public final class ControlSession {

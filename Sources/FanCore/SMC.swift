@@ -98,7 +98,7 @@ public final class SMC {
     default: return nil
     }
   }
-  private func modeKey(_ id: Int) -> String { number("F\(id)md") == nil ? "F\(id)Md" : "F\(id)md" }
+  func modeKey(_ id: Int) -> String { number("F\(id)md") == nil ? "F\(id)Md" : "F\(id)md" }
   public func snapshot() throws -> Snapshot {
     guard let count = number("FNum") ?? (Self.isKnownFanless ? 0 : nil), count.isFinite, count >= 0,
       count <= 9, count == count.rounded()
@@ -131,7 +131,7 @@ public final class SMC {
     let result = mfc_write(connection, key, bytes, UInt32(bytes.count))
     guard result == 0 else { throw FanError("SMC write \(key) failed (\(result)).") }
   }
-  private func writeNumber(_ key: String, _ number: Double) throws {
+  func writeNumber(_ key: String, _ number: Double) throws {
     let current = try value(key)
     guard number.isFinite else { throw FanError("Non-finite SMC target.") }
     switch current.type {
@@ -148,6 +148,7 @@ public final class SMC {
     default: throw FanError("Unsupported SMC data type for \(key).")
     }
   }
+  #if !BLOOD_ENGINE
   public func apply(_ targets: [Int: Double]) throws {
     guard Self.supportsControl else {
       throw FanError("Fan control requires an Apple Silicon Mac.")
@@ -242,4 +243,9 @@ public final class SMC {
     // Targets are left alone: in automatic mode firmware owns F*Tg, and writing zero
     // there can stop a fan if a late manual-mode write lands afterwards.
   }
+  #endif
 }
+
+#if !BLOOD_ENGINE
+extension SMC: FanHardware {}
+#endif
