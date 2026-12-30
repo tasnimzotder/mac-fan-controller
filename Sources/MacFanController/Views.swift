@@ -119,6 +119,7 @@ struct ContentView: View {
                         ? Color.mint.opacity(0.4) : Color.clear, lineWidth: 1))
             }.buttonStyle(.plain)
               .disabled(model.busy || (mode != .automatic && !controlReady))
+              .accessibilityLabel(Text(mode.title))
               .accessibilityIdentifier("mode-\(mode.rawValue)")
               .accessibilityAddTraits(
                 model.mode == mode && !model.recoveryUnconfirmed ? [.isSelected] : [])
@@ -427,6 +428,9 @@ struct ContentView: View {
       HStack {
         Button("Enable helper") { model.installHelper() }.disabled(
           model.demo || model.busy || model.snapshot?.fans.isEmpty == true)
+        Button("Reset helper…") { model.resetHelper() }
+          .disabled(model.demo || model.busy || model.mode != .automatic)
+          .help("Return to Apple automatic before resetting the helper.")
         Button("Remove helper") { model.uninstallHelper() }.disabled(
           model.demo || !model.helperRegistered || model.busy)
       }

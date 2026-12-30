@@ -134,9 +134,7 @@ import ServiceManagement
           print("Apple automatic verified; helper unregistered for update.")
           exit(0)
         }
-        do { try service.register() } catch {
-          guard service.status == .requiresApproval else { throw error }
-        }
+        try await Maintenance.registerAfterRemoval(service)
         if service.status == .requiresApproval {
           SMAppService.openSystemSettingsLoginItems()
           print("Helper registered; approval required in System Settings.")
@@ -151,6 +149,43 @@ import ServiceManagement
       }
     }
     RunLoop.current.run()
+  }
+
+  static func registerAfterRemoval(_ service: SMAppService) async throws {
+    // Let normal unregistration finish before asking for administrator access.
+    try await Task.sleep(nanoseconds: 2_000_000_000)
+    try bootOutHelper()
+    try await retryRegistration {
+      do { try service.register() } catch {
+        guard service.status == .requiresApproval else { throw error }
+      }
+    }
+    guard service.status == .enabled || service.status == .requiresApproval else {
+      throw FanError("Helper registration is not enabled.")
+    }
+  }
+
+  /// launchd can keep a job, and its launch constraint on the previous build's helper, across
+  /// unregister and register. Removing the job needs administrator authorization, so macOS
+  /// asks for a password. Call only after the fans are verified on Apple automatic.
+  private static func bootOutHelper() throws {
+    let target = "system/" + helperLabel
+    guard try run("/bin/launchctl", ["print", target]) == 0 else { return }
+    let script = "do shell script \"/bin/launchctl bootout \(target)\" with administrator privileges"
+    guard try run("/usr/bin/osascript", ["-e", script]) == 0 else {
+      throw FanError("Administrator authorization is needed to reset the fan helper.")
+    }
+  }
+
+  private static func run(_ path: String, _ arguments: [String]) throws -> Int32 {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: path)
+    process.arguments = arguments
+    process.standardOutput = FileHandle.nullDevice
+    process.standardError = FileHandle.nullDevice
+    try process.run()
+    process.waitUntilExit()
+    return process.terminationStatus
   }
 
   static func unregisterHelper() {

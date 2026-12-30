@@ -25,6 +25,7 @@ import SwiftUI
   @Published private(set) var helperRegistered = false
   private var helperResponding = false
   private var pending = false
+  private var checkingRecovery = false
   private var lastRecord = Date.distantPast
   private var sleepObserver: NSObjectProtocol?
   private var wakeObserver: NSObjectProtocol?
@@ -137,6 +138,41 @@ import SwiftUI
       } else {
         self.error = error.localizedDescription
       }
+    }
+  }
+  /// For a helper macOS will not start after an upgrade. Same steps as `--repair-helper`.
+  func resetHelper() {
+    guard InstalledApp.isCurrentBundleInstalled, !demo, !busy, mode == .automatic,
+      !pending || checkingRecovery else { return }
+    busy = true
+    controlProgress = "Resetting helper…"
+    Task { @MainActor in
+      defer {
+        busy = false
+        refreshHelperStatus()
+      }
+      do {
+        let hardware = try SMC()
+        try AutomaticControlVerification.verify(
+          readNumber: hardware.number, allowMissingUnlock: true)
+        // A stalled status probe must not block reset or overwrite its result.
+        activeRequest = nil
+        requestFailure = nil
+        pending = false
+        checkingRecovery = false
+        connection?.invalidate()
+        connection = nil
+        helperResponding = false
+        if service.status != .notRegistered && service.status != .notFound {
+          try await service.unregister()
+        }
+        mode = .automatic
+        pidTelemetry = nil
+        recoveryUnconfirmed = false
+        try await Maintenance.registerAfterRemoval(service)
+        if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+        error = nil
+      } catch { self.error = "Could not reset the fan helper: \(error.localizedDescription)" }
     }
   }
   func uninstallHelper() {
@@ -291,6 +327,7 @@ import SwiftUI
       return
     }
     pending = true
+    checkingRecovery = request.statusOnly == true
     // Complete at most once; stale replies cannot change a later request.
     let token = UUID()
     activeRequest = token
@@ -300,6 +337,7 @@ import SwiftUI
         self.activeRequest = nil
         self.requestFailure = nil
         self.pending = false
+        self.checkingRecovery = false
         self.busy = false
         if let response, !(self.sleeping && response.mode != .automatic) {
           self.helperResponding = true
@@ -346,9 +384,9 @@ import SwiftUI
   func poll() {
     refreshHelperStatus()
     guard !sleeping else { return }
-    if mode != .automatic && !pending && !demo {
+    if !busy && mode != .automatic && !pending && !demo {
       send(.init(mode: mode, fractions: manualFractions()))
-    } else if recoveryUnconfirmed && !pending && !demo && InstalledApp.isCurrentBundleInstalled && service.status == .enabled {
+    } else if !busy && recoveryUnconfirmed && !pending && !demo && InstalledApp.isCurrentBundleInstalled && service.status == .enabled {
       send(.init(mode: .automatic, statusOnly: true))
     }
     if demo {
@@ -434,7 +472,10 @@ private final class Monitor: @unchecked Sendable {
       do {
         if self.smc == nil { self.smc = try SMC() }
         completion(.success(try self.smc!.snapshot()))
-      } catch { completion(.failure(error)) }
+      } catch {
+        self.smc = nil  // Reopen the hardware connection on the next poll.
+        completion(.failure(error))
+      }
     }
   }
 }

@@ -81,4 +81,6 @@ MIT. Existing implementations were consulted for protocol behavior and architect
 
 ### Safe local app updates
 
+If fan control stops working after an upgrade, use **Settings → Reset helper…**, or `--repair-helper` with the GUI closed. macOS can keep the previous build's launch constraint on the helper; the reset unregisters the helper and registers it again. macOS may request administrator authorization if the old launchd job remains.
+
 Quit the GUI and run the **installed** app with `--prepare-update` before replacing its bundle. This verifies Apple automatic state and awaits helper unregistration. After installing, run the installed app with `--repair-helper` as the logged-in user; approve macOS background-item prompts if required. Development and backup bundles cannot manage helper/login-item registration, preventing them from replacing the installed app's BTM association.
