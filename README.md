@@ -2,7 +2,7 @@
 <h1 align="center">Mac Fan Controller</h1>
 <p align="center">Native cooling controls, right in your Mac's menu bar.</p>
 
-SwiftUI screens in an AppKit popover, with no Dock icon. The default is Apple automatic. Optional performance, balanced, quiet, turbo, and manual modes use a separate privileged helper. Settings and temperature/RPM history live in a local SQLite database.
+Blood defines the [menu screens](menu/README.md), interaction rules and chart geometry. AppKit renders the native popover without a Dock icon. The default is Apple automatic. Optional performance, balanced, quiet, turbo, and manual modes use a separate privileged helper. Settings and temperature/RPM history live in a local SQLite database.
 
 - Configurable temperature and fan RPM in the menu bar, including both fans.
 - Independent manual sliders or synchronized control relative to each fan's range.
@@ -21,7 +21,7 @@ SMC access is undocumented and can change with firmware/macOS. There is no chip-
 
 ## Build and run
 
-Requires Apple Silicon, macOS 15 or newer, Xcode or Command Line Tools with Swift 5.9+, and Blood 0.0.28 at build time. The [Blood control engine](cooling/README.md) links statically into the helper. For macOS 13 and 14 use [v0.1.8-alpha](https://github.com/tasnimzotder/mac-fan-controller/releases/tag/v0.1.8-alpha). No Node, Rust, external Swift package, or network service is required at runtime.
+Requires Apple Silicon, macOS 15 or newer, Xcode or Command Line Tools with Swift 5.9+, and Blood 0.0.28 at build time. The [Blood control engine](cooling/README.md) links statically into the helper. The packaged app links the Blood menu separately. Bare SwiftPM builds retain the SwiftUI reference screens. For macOS 13 and 14 use [v0.1.8-alpha](https://github.com/tasnimzotder/mac-fan-controller/releases/tag/v0.1.8-alpha). No Node, Rust, external Swift package, or network service is required at runtime.
 
 ```sh
 tools/setup-blood.sh  # download and verify the pinned compiler

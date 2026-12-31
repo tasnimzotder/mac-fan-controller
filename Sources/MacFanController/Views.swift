@@ -1,3 +1,4 @@
+#if !BLOOD_UI
 import Charts
 import FanCore
 import SwiftUI
@@ -459,3 +460,4 @@ struct ContentUnavailableFallback: View {
     }.foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 35)
   }
 }
+#endif

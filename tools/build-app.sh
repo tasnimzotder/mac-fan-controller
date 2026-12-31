@@ -6,7 +6,7 @@ build_version=${MFC_BUILD_NUMBER:-${version%%-*}}
 configuration=${MFC_BUILD_CONFIGURATION:-release}
 sign_identity=${MFC_SIGN_IDENTITY:--}
 ./tools/build-blood-helper.sh
-swift build --product mac-fan-controller -c "$configuration" --arch arm64 -Xswiftc -warnings-as-errors
+./tools/build-blood-ui.sh
 binary_dir=$(swift build -c "$configuration" --arch arm64 --show-bin-path)
 app="dist/Mac Fan Controller.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Library/LaunchDaemons"

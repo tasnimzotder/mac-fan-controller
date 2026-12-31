@@ -1,0 +1,41 @@
+namespace menu
+
+@repr(C) @derive(Copy) pub struct Point {
+    time: f64
+    value: f64
+    x: f64
+    y: f64
+    join: bool
+}
+
+@repr(C) @derive(Copy) pub struct Axis {
+    low: f64
+    high: f64
+}
+
+// Use normalized coordinates so native rendering can scale with the window.
+@export("mfc_plot")
+pub fn plot(mut points: [Point], kind: i32, end: f64, hours: i32, maximum: f64) -> Axis {
+    let duration = hours.to_f64() * 3600.0
+    let gap = std.f64.max(120.0, (duration / 43200.0).ceil() * 120.0)
+    let lo: f64 = 125.0
+    let hi: f64 = 0.0
+    for p in points {
+        if p.value >= 0.0 {
+            lo = std.f64.min(lo,p.value)
+            hi = std.f64.max(hi,p.value)
+        }
+    }
+    let lower = if kind == 1 { std.f64.max(0.0,(lo / 5.0).floor()*5.0-5.0) } else { 0.0 }
+    let upper = if kind == 1 { std.f64.max(lower+15.0,(hi / 5.0).ceil()*5.0+5.0) }
+        else if kind == 2 { std.f64.max(1000.0,(std.f64.max(maximum,hi)/1000.0).ceil()*1000.0) }
+        else { 100.0 }
+    let prev: f64 = -1.0
+    for p in mut points {
+        p.x = if kind == 3 { (p.time-40.0)/55.0 } else { 1.0 + (p.time-end)/duration }
+        p.y = (p.value-lower)/(upper-lower)
+        p.join = prev >= 0.0 && (kind == 3 || p.time-prev <= gap)
+        prev = if p.value >= 0.0 { p.time } else { -1.0 }
+    }
+    Axis { low: lower, high: upper }
+}

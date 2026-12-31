@@ -1,7 +1,10 @@
 import AppKit
 import FanCore
 import ServiceManagement
-import SwiftUI
+import Combine
+#if BLOOD_UI
+import BloodMenu
+#endif
 
 @MainActor final class AppModel: ObservableObject {
   @Published var snapshot: Snapshot?
@@ -212,7 +215,43 @@ import SwiftUI
       onUpdate?()
     } catch { self.error = error.localizedDescription }
   }
+  #if BLOOD_UI
+  private func client(checkCompetitor: Bool = false) -> menu_Client {
+    let fans = snapshot?.fans ?? []
+    return menu_Client(installed: InstalledApp.isCurrentBundleInstalled, busy: busy,
+      pending: pending, demo: demo, sleeping: sleeping, registered: !demo && service.status == .enabled,
+      connected: connection != nil, recovery: recoveryUnconfirmed,
+      competitor: checkCompetitor && !demo && !NSRunningApplication.runningApplications(
+        withBundleIdentifier: "com.crystalidea.macsfancontrol").isEmpty,
+      sensors: !fans.isEmpty && fans.allSatisfy(\.controllable) &&
+        snapshot?.completeSensorReadings == true && snapshot?.hottest != nil,
+      mode: Int32(ControlMode.allCases.firstIndex(of: mode)!))
+  }
+  #endif
   func setMode(_ value: ControlMode, completion: ((Bool) -> Void)? = nil) {
+    #if BLOOD_UI
+    var context = client(checkCompetitor: value != .automatic)
+    let decision = mfc_request(&context, Int32(ControlMode.allCases.firstIndex(of: value)!))
+    switch decision {
+    case 1: break
+    case 2:
+      mode = value
+      completion?(true)
+      return
+    default:
+      switch decision {
+      case -1: break
+      case -2: error = "Install the app in /Applications before controlling fans."
+      case -3: error = "Quit Macs Fan Control before enabling another controller."
+      case -4: error = "Fan control needs complete fan and CPU/GPU readings."
+      case -5: error = "Enable the fan helper in Settings first."
+      case -6: error = "Verify Apple automatic with the helper before changing modes."
+      default: error = "Control request unavailable."
+      }
+      completion?(false)
+      return
+    }
+    #else
     if demo {
       mode = value
       completion?(true)
@@ -261,6 +300,7 @@ import SwiftUI
       completion?(true)
       return
     }
+    #endif
     if !recoveryUnconfirmed { error = nil }
     controlProgress = value == .automatic ? "Returning to Apple automatic…"
       : (mode == .automatic ? "Requesting fan control…" : "Applying preset…")
@@ -384,11 +424,20 @@ import SwiftUI
   func poll() {
     refreshHelperStatus()
     guard !sleeping else { return }
+    #if BLOOD_UI
+    var context = client()
+    switch mfc_poll(&context) {
+    case 1: send(.init(mode: mode, fractions: manualFractions()))
+    case 3: send(.init(mode: .automatic, statusOnly: true))
+    default: break
+    }
+    #else
     if !busy && mode != .automatic && !pending && !demo {
       send(.init(mode: mode, fractions: manualFractions()))
     } else if !busy && recoveryUnconfirmed && !pending && !demo && InstalledApp.isCurrentBundleInstalled && service.status == .enabled {
       send(.init(mode: .automatic, statusOnly: true))
     }
+    #endif
     if demo {
       demoTick += 1
       let t = 58 + sin(Double(demoTick) / 7) * 8

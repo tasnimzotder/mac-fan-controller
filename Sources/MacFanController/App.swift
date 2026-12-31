@@ -1,6 +1,8 @@
 import AppKit
 import FanCore
+#if !BLOOD_UI
 import SwiftUI
+#endif
 
 @main struct MacFanApplication {
   @MainActor static func main() {
@@ -39,6 +41,12 @@ import SwiftUI
       return
     }
     let app = NSApplication.shared
+    #if BLOOD_UI
+    if CommandLine.arguments.contains("--demo") && CommandLine.arguments.contains("--check-menu") {
+      BloodPanel.checkMenu()
+      return
+    }
+    #endif
     let delegate = AppDelegate()
     app.delegate = delegate
     app.setActivationPolicy(CommandLine.arguments.contains("--qa-window") ? .regular : .accessory)
@@ -68,8 +76,15 @@ import SwiftUI
     statusItem?.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
     popover.behavior = .transient
     popover.contentSize = NSSize(width: 440, height: 610)
+    #if BLOOD_UI
+    let panel = BloodPanel(model: model, onQuit: { [weak self] in self?.quit() })
+    let controller = NSViewController()
+    controller.view = panel
+    popover.contentViewController = controller
+    #else
     popover.contentViewController = NSHostingController(
       rootView: ContentView(model: model, onQuit: { [weak self] in self?.quit() }))
+    #endif
     model.onUpdate = { [weak self] in self?.update() }
     update()
     if CommandLine.arguments.contains("--qa-window") {
@@ -77,8 +92,12 @@ import SwiftUI
         contentRect: NSRect(x: 0, y: 0, width: 440, height: 610), styleMask: [.titled, .closable],
         backing: .buffered, defer: false)
       window.title = "Mac Fan Controller"
+      #if BLOOD_UI
+      window.contentView = BloodPanel(model: model, onQuit: { [weak self] in self?.quit() })
+      #else
       window.contentView = NSHostingView(
         rootView: ContentView(model: model, onQuit: { [weak self] in self?.quit() }))
+      #endif
       window.center()
       window.makeKeyAndOrderFront(nil)
       qaWindow = window
@@ -89,6 +108,10 @@ import SwiftUI
   }
   private func update() {
     guard let model, let button = statusItem?.button else { return }
+    #if BLOOD_UI
+    (qaWindow?.contentView as? BloodPanel)?.refresh()
+    if popover.isShown { (popover.contentViewController?.view as? BloodPanel)?.refresh() }
+    #endif
     button.image = NSImage(
       systemSymbolName: "fanblades", accessibilityDescription: "Mac Fan Controller")
     button.imagePosition = .imageLeading
@@ -119,6 +142,9 @@ import SwiftUI
     guard let button = statusItem?.button else { return }
     NSApp.activate(ignoringOtherApps: true)
     if !popover.isShown {
+      #if BLOOD_UI
+      (popover.contentViewController?.view as? BloodPanel)?.refresh()
+      #endif
       popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     }
     popover.contentViewController?.view.window?.makeKey()

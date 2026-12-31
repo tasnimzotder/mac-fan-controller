@@ -1,0 +1,230 @@
+namespace menu
+
+extern service Native {
+    fn item(kind: i32, id: i32, x: i32, y: i32, w: i32, h: i32, value: f64, text: [u8]) = "mfc_ui_item"
+}
+
+@repr(C) @derive(Copy) pub struct Model {
+    tab: i32
+    mode: i32
+    temp: i32
+    rpm: i32
+    hours: i32
+    days: i32
+    show_temp: bool
+    show_rpm: bool
+    both: bool
+    login: bool
+    sync: bool
+    demo: bool
+    ready: bool
+    registered: bool
+    busy: bool
+    recovery: bool
+    warning: bool
+    history: bool
+    pid: bool
+}
+
+@repr(C) @derive(Copy) pub struct Fan {
+    rpm: i32
+    target: i32
+    low: i32
+    high: i32
+    controlled: bool
+    fraction: f64
+}
+
+priv fn item(kind: i32, id: i32, x: i32, y: i32, w: i32, h: i32, value: f64, text: str) needs { Native } {
+    Native.item(kind, id, x, y, w, h, value, std.bytes.of_str(text).view_of())
+}
+
+// Widget roles are shared with the AppKit renderer.
+pub const TITLE: i32 = 0
+pub const LABEL: i32 = 1
+pub const NOTE: i32 = 2
+pub const METRIC: i32 = 3
+pub const PANEL: i32 = 4
+pub const BUTTON: i32 = 5
+pub const SWITCH: i32 = 6
+pub const TRACK: i32 = 7
+pub const SLIDER: i32 = 8
+pub const GRAPH: i32 = 9
+pub const ALERT: i32 = 10
+pub const ICON: i32 = 11
+
+priv fn mode_name(mode: i32) -> str {
+    match mode {
+        0 => "Apple automatic", 1 => "Performance", 2 => "Balanced",
+        3 => "Quiet", 4 => "Turbo", 5 => "Manual", _ => "Unknown"
+    }
+}
+
+priv fn allowed(m: Model, id: i32) -> bool {
+    if id >= 1 && id <= 4 { return true }
+    if id == 5 { return m.busy }
+    if id == 10 { return !m.busy }
+    if id > 10 && id <= 15 {
+        return !m.busy && !m.recovery && (m.demo || (m.ready && m.registered))
+    }
+    if id >= 20 && id <= 29 { return m.mode == 5 && !m.busy && !m.recovery }
+    if id >= 30 && id <= 34 { return hours(id) <= m.days * 24 }
+    if id == 40 || id == 41 || (id >= 44 && id <= 46) { return true }
+    if id == 42 { return m.show_rpm }
+    if m.demo || m.busy { return false }
+    if id == 43 { return true }
+    if id == 50 { return !m.registered && m.ready }
+    if id == 51 { return m.mode == 0 }
+    if id == 52 { return m.registered }
+    false
+}
+
+priv fn hours(id: i32) -> i32 {
+    match id { 30 => 1, 31 => 6, 32 => 24, 33 => 168, _ => 720 }
+}
+
+@export("mfc_ui_event")
+pub fn event(m: Model, id: i32) -> i32 {
+    if !allowed(m, id) { return 0 }
+    if id >= 30 && id <= 34 { return 1000 + hours(id) }
+    if id >= 44 && id <= 46 { return 2000 + match id { 44 => 1, 45 => 7, _ => 30 } }
+    id
+}
+
+priv fn control(m: Model, kind: i32, id: i32, x: i32, y: i32, w: i32, active: bool, label: str) needs { Native } {
+    let state: f64 = if !allowed(m,id) { -1.0 } else if active { 1.0 } else { 0.0 }
+    item(kind,id,x,y,w,32,state,label)
+}
+
+priv fn caption(x: i32, y: i32, text: str) needs { Native } {
+    item(NOTE,0,x,y,390,18,0.0,text)
+}
+
+priv fn dashboard(m: Model, fans: [Fan], top: i32) -> i32 needs { Native } {
+    let y = top
+    item(PANEL,0,20,y,194,78,0.0,"")
+    item(PANEL,0,226,y,194,78,0.0,"")
+    let temp = if m.temp < 0 { "—" } else { "${m.temp} °C" }
+    let speed = if m.rpm < 0 { "—" } else { "${m.rpm} RPM" }
+    item(NOTE,0,35,y+10,164,18,0.0,"CPU / GPU PEAK")
+    item(NOTE,0,241,y+10,164,18,0.0,"FASTEST FAN")
+    item(METRIC,0,35,y+29,170,39,0.0,temp)
+    item(METRIC,0,241,y+29,170,39,0.0,speed)
+    y += 94
+    caption(20,y,"COOLING MODE")
+    y += 23
+    for i in 0..6 {
+        let n = i.to_i32()
+        control(m,BUTTON,10+n,20+(n%2)*206,y+(n/2)*38,194,m.mode == n && !m.recovery,mode_name(n))
+    }
+    y += 117
+    let hint = if m.recovery { "Retry Apple automatic to confirm recovery." }
+        else if !m.ready && !m.demo { "Monitoring only · waiting for fans and complete readings" }
+        else if !m.registered && !m.demo { "Enable the helper in Settings to control the fans." }
+        else { match m.mode {
+            0 => "macOS controls the fans. Each launch starts here.",
+            1 => "Earlier cooling for sustained workloads · 65 °C setpoint",
+            2 => "Moderate cooling for everyday work · 75 °C setpoint",
+            3 => "Lower fan speeds under light load · 82 °C setpoint",
+            4 => "Maximum fan speed on every fan.",
+            _ => "Choose a speed within each fan’s hardware range."
+        } }
+    caption(20,y,hint)
+    y += 30
+    if m.mode == 5 {
+        control(m,SWITCH,29,20,y,400,m.sync,"Sync fans by percentage")
+        y += 40
+    }
+    for i in 0..fans.len() {
+        let f = fans[i]
+        let n = i.to_i32()
+        let manual = m.mode == 5
+        let height: i32 = if manual { 114 } else { 81 }
+        item(PANEL,0,20,y,400,height,0.0,"")
+        item(LABEL,0,35,y+10,145,20,0.0,"Fan ${n+1}")
+        item(LABEL,0,240,y+10,165,20,1.0,"${f.rpm} RPM")
+        let ratio = f.rpm.to_f64() / std.f64.max(1.0, f.high.to_f64())
+        item(TRACK,0,35,y+36,370,6,ratio,"")
+        item(NOTE,0,35,y+50,175,18,0.0,"${f.low}–${f.high} RPM")
+        let target = if manual { "Request ${(f.low.to_f64() + (f.high-f.low).to_f64()*f.fraction).round().to_i32()} RPM" }
+            else if f.controlled { "Target ${f.target} RPM" } else { "Apple automatic" }
+        item(NOTE,0,208,y+50,197,18,1.0,target)
+        if manual {
+            item(SLIDER,20+n,35,y+73,370,27,f.fraction,"Fan ${n+1} speed")
+        }
+        y += height+10
+    }
+    if m.mode >= 1 && m.mode <= 3 {
+        caption(20,y+4,"PID FEEDBACK")
+        item(LABEL,101,20,y+26,400,68,0.0,"")
+        item(GRAPH,3,20,y+100,400,112,0.0,"Temperature curve · fan range %")
+        caption(20,y+217,"Fast ramp-up · 15 s cooling hold · slow ramp-down")
+        y += 245
+    }
+    y
+}
+
+priv fn history(m: Model, top: i32) -> i32 needs { Native } {
+    let spans = ["1 h","6 h","24 h","7 d","30 d"]
+    for i in 0..5 {
+        let id = 30+i.to_i32()
+        control(m,BUTTON,id,20+81*i.to_i32(),top,76,m.hours == hours(id),spans[i])
+    }
+    if !m.history {
+        caption(20,top+60,"History will appear as readings arrive.")
+        return top+100
+    }
+    item(GRAPH,1,20,top+48,400,184,0.0,"CPU / GPU peak · °C")
+    item(GRAPH,2,20,top+246,400,184,0.0,"Fastest fan · RPM")
+    top+444
+}
+
+priv fn settings(m: Model, y: i32) -> i32 needs { Native } {
+    caption(20,y,"MENU BAR")
+    control(m,SWITCH,40,20,y+22,400,m.show_temp,"Show temperature")
+    control(m,SWITCH,41,20,y+57,400,m.show_rpm,"Show fan RPM")
+    control(m,SWITCH,42,20,y+92,400,m.both,"Show each fan")
+    control(m,SWITCH,43,20,y+127,400,m.login,"Launch at login")
+    caption(20,y+178,"KEEP HISTORY")
+    control(m,BUTTON,44,20,y+202,128,m.days == 1,"1 day")
+    control(m,BUTTON,45,156,y+202,128,m.days == 7,"7 days")
+    control(m,BUTTON,46,292,y+202,128,m.days == 30,"30 days")
+    caption(20,y+260,"FAN-CONTROL HELPER")
+    item(LABEL,102,20,y+282,400,22,0.0,"")
+    control(m,BUTTON,50,20,y+316,128,false,"Enable helper")
+    control(m,BUTTON,51,156,y+316,128,false,"Reset helper…")
+    control(m,BUTTON,52,292,y+316,128,false,"Remove helper")
+    item(NOTE,0,20,y+356,400,42,0.0,"Return to Apple automatic before resetting the helper. Only run one fan controller at a time.")
+    item(NOTE,103,20,y+413,400,20,0.0,"")
+    y+450
+}
+
+@export("mfc_ui_render")
+pub fn render(m: Model, fans: [Fan]) -> i32 needs { Native } {
+    item(ICON,0,20,16,36,36,0.0,"fanblades.fill")
+    item(TITLE,0,68,11,250,24,0.0,"Mac Fan Controller")
+    let status = if m.recovery { "Recovery unconfirmed" } else if m.busy { "Updating…" }
+        else if m.demo { "Demo · ${mode_name(m.mode)}" } else { mode_name(m.mode) }
+    item(NOTE,0,68,35,270,18,0.0,status)
+    control(m,BUTTON,4,349,17,71,false,"Quit")
+    control(m,BUTTON,1,20,66,128,m.tab == 1,"Control")
+    control(m,BUTTON,2,156,66,128,m.tab == 2,"History")
+    control(m,BUTTON,3,292,66,128,m.tab == 3,"Settings")
+    let y: i32 = 114
+    if m.warning || m.recovery {
+        item(ALERT,100,20,y,400,56,0.0,"")
+        y += 62
+    }
+    if m.busy {
+        item(NOTE,104,20,y,285,32,0.0,"")
+        control(m,BUTTON,5,325,y,95,false,"Cancel")
+        y += 42
+    }
+    let bottom = match m.tab {
+        2 => history(m,y),
+        3 => settings(m,y),
+        _ => dashboard(m,fans,y)
+    }
+    item(NOTE,105,20,bottom,400,18,0.0,"")
+    bottom+32
+}

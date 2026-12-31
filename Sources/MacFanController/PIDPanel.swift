@@ -1,3 +1,4 @@
+#if !BLOOD_UI
 import FanCore
 import Foundation
 import SwiftUI
@@ -86,3 +87,4 @@ struct PIDPanel: View {
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
 }
+#endif

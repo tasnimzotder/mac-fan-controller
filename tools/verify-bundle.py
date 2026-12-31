@@ -2,6 +2,8 @@
 import pathlib
 import plistlib
 import subprocess
+import os
+import tempfile
 
 app = pathlib.Path("dist/Mac Fan Controller.app")
 info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
@@ -23,3 +25,10 @@ for executable in [info["CFBundleExecutable"], "mfc-helper"]:
     subprocess.run(["codesign", "--verify", "--strict", str(path)], check=True)
 subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
 print("Bundle verified: accessory app, launch daemon, versions, peer signatures")
+
+ui = app / "Contents/MacOS" / info["CFBundleExecutable"]
+symbols = subprocess.check_output(["nm", str(ui)], text=True).splitlines()
+assert any(line.endswith(" T _mfc_ui_render") for line in symbols), "Blood UI missing"
+with tempfile.TemporaryDirectory() as data:
+    subprocess.run([str(ui), "--demo", "--check-menu"], check=True,
+                   env={**os.environ, "MFC_DATA_DIR": data}, timeout=30)

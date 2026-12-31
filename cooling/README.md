@@ -4,8 +4,7 @@ The packaged helper links Blood 0.0.28 statically. Blood owns the control
 curves, PID and telemetry, input validation, heartbeat, override lifecycle,
 acquisition, target verification and automatic recovery. Swift owns XPC,
 peer authentication, the cancellation lock, clock, SMC key access and encoding,
-marker file I/O, and translation to the existing JSON protocol. The menu app,
-history database, and installation tools remain Swift. The standalone SwiftPM build retains the Swift reference engine.
+marker file I/O, and translation to the existing JSON protocol. The [menu](../menu/README.md) uses Blood with AppKit bindings. The history database and installation tools remain Swift. The standalone SwiftPM build retains the Swift reference engine.
 The packaged app and DMG use the Blood helper.
 
 ## Local checks

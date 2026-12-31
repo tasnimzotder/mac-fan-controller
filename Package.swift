@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-  name: "MacFanController", platforms: [.macOS(.v13)],
+  name: "MacFanController", platforms: [.macOS("15.0")],
   products: [
     .executable(name: "mac-fan-controller", targets: ["MacFanController"]),
     .executable(name: "mfc-helper", targets: ["FanHelper"]),
