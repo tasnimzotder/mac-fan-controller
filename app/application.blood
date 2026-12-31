@@ -1,0 +1,153 @@
+namespace mfc
+
+@export("mfc_start")
+pub fn start(demo: bool) -> Model {
+    Model {
+        tab: 1, mode: 0, temp: -1, rpm: -1, hours: 1, days: 7,
+        show_temp: true, show_rpm: true, both: false, login: false, sync: true,
+        demo: demo, ready: false, registered: false, busy: false, recovery: false,
+        warning: false, history: false, fanless: false, details: false, pressure: 0, sensors: 0, peak: -1.0
+    }
+}
+
+@repr(C) @derive(Copy) pub struct Raw {
+    rpm: f64
+    target: f64
+    low: f64
+    high: f64
+    mode: f64
+}
+
+// Quality is negative on I/O failure, zero for partial readings, one for a full sample.
+// Partial samples remain visible but cannot authorize an override.
+@export("mfc_sample")
+pub fn sample(mut m: Model, mut fans: [DisplayFan], raw: [Raw], temps: [f64],
+              pressure: i32, quality: i32) -> bool {
+    m.peak = -1.0
+    m.temp = -1
+    m.rpm = -1
+    m.ready = false
+    m.sensors = 0
+    m.pressure = pressure
+    if quality < 0 || fans.len() != raw.len() || raw.len() > 9 { return false }
+    m.fanless = raw.len() == 0
+    let usable = !m.fanless
+    for f in raw {
+        if f.low <= 0.0 || f.high <= f.low { usable = false }
+        if !(f.rpm >= 0.0 && f.rpm < 15000.0 && f.target >= 0.0 && f.target < 15000.0 &&
+             f.low >= 0.0 && f.high >= f.low && f.high < 15000.0 &&
+             (f.mode == 0.0 || f.mode == 1.0 || f.mode == 3.0)) { return false }
+    }
+    for t in temps {
+        if t > 0.0 && t < 125.0 {
+            m.sensors += 1
+            m.peak = std.f64.max(t, m.peak)
+        }
+    }
+    // Store the full precision peak. Only the compact menu rounds to degrees.
+    m.temp = m.peak.round().to_i32()
+    for i in 0..fans.len() {
+        let f = raw[i]
+        let d = DisplayFan {
+            low: f.low.round().to_i32(), high: f.high.round().to_i32(),
+            rpm: f.rpm.round().to_i32(), target: f.target.round().to_i32(),
+            controlled: f.mode == 1.0, fraction: fans[i].fraction
+        }
+        if m.demo && m.mode != 0 {
+            let ratio = if m.mode == 5 { d.fraction } else if m.mode == 4 { 1.0 }
+                else { curve(m.mode.to_u32(), m.temp.to_f64()) }
+            d.controlled = true
+            d.target = (f.low + (f.high - f.low) * ratio).round().to_i32()
+            d.rpm = d.target
+        }
+        fans[i] = d
+        if d.rpm > m.rpm { m.rpm = d.rpm }
+    }
+    m.ready = quality > 0 && m.sensors > 0 && m.sensors.to_u64() == temps.len() && usable
+    true
+}
+
+// Effects for the OS adapter. A command carries the desired mode in its low digit.
+pub const COMMAND: i32 = 100
+pub const QUERY: i32 = 106
+pub const CANCEL: i32 = 5
+pub const SAVE: i32 = 6
+pub const POLL: i32 = -1
+pub const SUCCESS: i32 = -2
+pub const FAILURE: i32 = -3
+pub const SUSPEND: i32 = -4
+pub const UNCERTAIN: i32 = -5
+
+priv fn apply(mut m: Model, c: Client, mode: i32, foreground: bool) -> i32 {
+    let result = request(c, mode)
+    if result == LOCAL {
+        m.mode = mode
+        return SAVE
+    }
+    if result == SEND {
+        m.busy = foreground
+        return COMMAND + mode
+    }
+    result
+}
+
+@export("mfc_reduce")
+pub fn reduce(mut m: Model, mut fans: [DisplayFan], env: Client, code: i32, value: f64) -> i32 {
+    let c = env
+    c.mode = m.mode
+    c.demo = m.demo
+    c.recovery = m.recovery
+    c.busy = m.busy
+    c.sensors = m.ready
+    c.registered = m.registered
+    if code == SUCCESS && value >= 0.0 && value <= 5.0 {
+        m.busy = false
+        m.recovery = false
+        m.mode = value.to_i32()
+        return 0
+    }
+    if code == FAILURE || code == UNCERTAIN || code == SUSPEND || code == CANCEL {
+        m.recovery = code == UNCERTAIN || ((code == CANCEL || code == SUSPEND) &&
+            !m.demo && (m.mode != 0 || c.pending || m.recovery))
+        m.mode = 0
+        m.busy = false
+        return CANCEL
+    }
+    if code == POLL {
+        let action = poll(c)
+        if action == PROBE { return QUERY }
+        if action == SEND {
+            let desired = if !m.ready || c.competitor || !m.registered { 0 } else { m.mode }
+            return apply(mut m, c, desired, false)
+        }
+        return 0
+    }
+    let id = event(m, code)
+    if id == 6 { m.details = !m.details }
+    if id >= 1 && id <= 3 { m.tab = id }
+    if id >= 10 && id <= 15 { return apply(mut m, c, id - 10, true) }
+    if id >= 20 && id <= 29 {
+        if !(value >= 0.0 && value <= 1.0) || fans.len() == 0 || c.pending { return -1 }
+        let index = (id - 20).to_u64()
+        if id == 29 { m.sync = !m.sync }
+        else if index < fans.len() { fans[index].fraction = value }
+        else { return -1 }
+        if m.sync {
+            let fraction = if id == 29 { fans[0].fraction } else { value }
+            for f in mut fans { f.fraction = fraction }
+        }
+        return apply(mut m, c, 5, true)
+    }
+    if id >= 2000 {
+        m.days = id - 2000
+        if m.hours > m.days * 24 { m.hours = m.days * 24 }
+        return SAVE
+    }
+    if id >= 1000 { m.hours = id - 1000 }
+    if id == 40 { m.show_temp = !m.show_temp }
+    if id == 41 { m.show_rpm = !m.show_rpm }
+    if id == 42 { m.both = !m.both }
+    if id >= 40 && id <= 42 { return SAVE }
+    if id == 4 || id == 43 || id >= 50 && id <= 52 { return id }
+    0
+}

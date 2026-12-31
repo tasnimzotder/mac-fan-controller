@@ -1,0 +1,320 @@
+namespace mfc
+
+extern service Native {
+    fn item(kind: i32, id: i32, x: i32, y: i32, w: i32, h: i32, value: f64, text: [u8]) = "mfc_ui_item"
+}
+
+@repr(C) @derive(Copy) pub struct Model {
+    tab: i32
+    mode: i32
+    temp: i32
+    rpm: i32
+    hours: i32
+    days: i32
+    show_temp: bool
+    show_rpm: bool
+    both: bool
+    login: bool
+    sync: bool
+    demo: bool
+    ready: bool
+    registered: bool
+    busy: bool
+    recovery: bool
+    warning: bool
+    history: bool
+    fanless: bool
+    details: bool
+    pressure: i32
+    sensors: i32
+    peak: f64
+}
+
+@repr(C) @derive(Copy) pub struct DisplayFan {
+    rpm: i32
+    target: i32
+    low: i32
+    high: i32
+    controlled: bool
+    fraction: f64
+}
+
+priv fn item(kind: i32, id: i32, x: i32, y: i32, w: i32, h: i32, value: f64, text: str) needs { Native } {
+    Native.item(kind, id, x, y, w, h, value, std.bytes.of_str(text).view_of())
+}
+
+// Widget roles are shared with the AppKit renderer.
+pub const TITLE: i32 = 0
+pub const LABEL: i32 = 1
+pub const NOTE: i32 = 2
+pub const METRIC: i32 = 3
+pub const PANEL: i32 = 4
+pub const BUTTON: i32 = 5
+pub const SWITCH: i32 = 6
+pub const TRACK: i32 = 7
+pub const SLIDER: i32 = 8
+pub const GRAPH: i32 = 9
+pub const ALERT: i32 = 10
+pub const ICON: i32 = 11
+pub const GAUGE: i32 = 12
+pub const RULE: i32 = 13
+pub const BADGE: i32 = 14
+
+priv fn mode_name(mode: i32) -> str {
+    match mode {
+        0 => "Apple automatic", 1 => "Performance", 2 => "Balanced",
+        3 => "Quiet", 4 => "Turbo", 5 => "Manual", _ => "Unknown"
+    }
+}
+
+// IDs 1–6 are navigation and cancellation, 10–15 select modes, 20–29
+// control manual speeds, 30–34 select history, and 40–52 change settings.
+// Use the same predicate for drawing and dispatch, including key commands.
+priv fn allowed(m: Model, id: i32) -> bool {
+    if id >= 1 && id <= 4 { return true }
+    if id == 5 { return m.busy }
+    if id == 6 { return m.mode >= 1 && m.mode <= 3 }
+    if id == 10 { return !m.busy }
+    if id > 10 && id <= 15 {
+        return !m.busy && !m.recovery && (m.demo || (m.ready && m.registered))
+    }
+    if id >= 20 && id <= 29 { return m.mode == 5 && !m.busy && !m.recovery }
+    if id >= 30 && id <= 34 { return hours(id) <= m.days * 24 }
+    if m.fanless && (id == 41 || id == 42 || id == 50 || id == 51) { return false }
+    if id == 40 || id == 41 || (id >= 44 && id <= 46) { return true }
+    if id == 42 { return m.show_rpm }
+    if m.demo || m.busy { return false }
+    if id == 43 { return true }
+    if id == 50 { return !m.registered && m.ready }
+    if id == 51 { return m.mode == 0 }
+    if id == 52 { return m.registered && m.mode == 0 && !m.recovery }
+    false
+}
+
+priv fn hours(id: i32) -> i32 {
+    match id { 30 => 1, 31 => 6, 32 => 24, 33 => 168, _ => 720 }
+}
+
+pub fn event(m: Model, id: i32) -> i32 {
+    if !allowed(m, id) { return 0 }
+    if id >= 30 && id <= 34 { return 1000 + hours(id) }
+    if id >= 44 && id <= 46 { return 2000 + match id { 44 => 1, 45 => 7, _ => 30 } }
+    id
+}
+
+priv fn control(m: Model, kind: i32, id: i32, x: i32, y: i32, w: i32,
+                active: bool, label: str) needs { Native } {
+    let state: f64 = if !allowed(m, id) { -1.0 } else if active { 1.0 } else { 0.0 }
+    item(kind, id, x, y, w, 32, state, label)
+}
+
+priv fn caption(x: i32, y: i32, text: str) needs { Native } {
+    item(NOTE, 0, x, y, 390, 18, 0.0, text)
+}
+
+priv fn monitor(m: Model, y: i32) -> i32 needs { Native } {
+    let pressure = match m.pressure {
+        0 => "Nominal", 1 => "Fair", 2 => "Serious", 3 => "Critical", _ => "Unknown"
+    }
+    item(GAUGE, 0, 254, y, 160, 145, m.temp.to_f64(), "Peak temperature")
+    caption(20, y + 6, "Live sensors")
+    item(ICON, 1, 20, y + 39, 17, 17, 0.0, "cpu")
+    item(LABEL, 0, 47, y + 38, 90, 20, 0.0, "CPU peak")
+    item(LABEL, 106, 134, y + 38, 91, 20, 1.0, "")
+    item(ICON, 2, 20, y + 72, 17, 17, 0.0, "display")
+    item(LABEL, 0, 47, y + 71, 90, 20, 0.0, "GPU peak")
+    item(LABEL, 107, 134, y + 71, 91, 20, 1.0, "")
+    item(ICON, 3, 20, y + 105, 17, 17, 0.0, "waveform.path.ecg")
+    item(LABEL, 0, 47, y + 104, 100, 20, 0.0, "Thermal state")
+    item(LABEL, 108, 148, y + 104, 77, 20, 1.0, pressure)
+    item(RULE, 0, 20, y + 152, 400, 1, 0.0, "")
+    if m.history {
+        item(GRAPH, 1, 20, y + 164, 400, 196, 0.0, "Peak temperature · °C")
+    } else {
+        caption(20, y + 230, "History will appear as readings arrive.")
+    }
+    item(RULE, 0, 20, y + 373, 400, 1, 0.0, "")
+    item(ICON, 4, 20, y + 398, 23, 23, 0.0, "laptopcomputer")
+    item(LABEL, 0, 56, y + 390, 360, 20, 0.0, "Passive cooling")
+    item(NOTE, 0, 56, y + 411, 360, 38, 0.0,
+        "This Mac has no fans. Monitoring ${m.sensors} temperature sensors.")
+    y + 450
+}
+
+priv fn dashboard(m: Model, fans: [DisplayFan], top: i32) -> i32 needs { Native } {
+    if m.fanless && !m.recovery { return monitor(m, top) }
+    let y = top
+    item(PANEL, 0, 20, y, 194, 78, 0.0, "")
+    item(PANEL, 0, 226, y, 194, 78, 0.0, "")
+    let temp = if m.temp < 0 { "—" } else { "${m.temp} °C" }
+    let speed = if m.rpm < 0 { "—" } else { "${m.rpm} RPM" }
+    item(ICON, 5, 178, y + 13, 20, 20, 0.0, "thermometer.medium")
+    item(ICON, 6, 384, y + 13, 20, 20, 0.0, "fanblades")
+    item(NOTE, 0, 35, y + 10, 164, 18, 0.0, "CPU / GPU peak")
+    item(NOTE, 0, 241, y + 10, 164, 18, 0.0, "Fastest fan")
+    item(METRIC, 0, 35, y + 29, 170, 39, 0.0, temp)
+    item(METRIC, 0, 241, y + 29, 170, 39, 0.0, speed)
+    y += 94
+    caption(20, y, "Cooling mode")
+    y += 23
+    for i in 0..6 {
+        let n = i.to_i32()
+        control(m, BUTTON, 10 + n, 20 + (n % 2) * 206, y + (n / 2) * 38, 194,
+                m.mode == n && !m.recovery, mode_name(n))
+    }
+    y += 117
+    let hint = if m.recovery { "Retry Apple automatic to confirm recovery." }
+        else if !m.ready && !m.demo { "Monitoring only · waiting for fans and complete readings" }
+        else if !m.registered && !m.demo { "Enable the helper in Settings to control the fans." }
+        else { match m.mode {
+            0 => "macOS controls the fans. Each launch starts here.",
+            1 => "Earlier cooling for sustained workloads · 65 °C setpoint",
+            2 => "Moderate cooling for everyday work · 75 °C setpoint",
+            3 => "Lower fan speeds under light load · 82 °C setpoint",
+            4 => "Maximum fan speed on every fan.",
+            _ => "Choose a speed within each fan’s hardware range."
+        } }
+    caption(20, y, hint)
+    y += 30
+    // Two columns keep both sliders visible on dual-fan MacBooks. Extra
+    // fans continue in rows, with a single fan using the full width.
+    let manual = m.mode == 5
+    let single = fans.len() == 1
+    let width: i32 = if single { 400 } else { 194 }
+    let height: i32 = if manual { 122 } else { 128 }
+    if manual && !single {
+        control(m, SWITCH, 29, 20, y, 400, m.sync, "Sync fans by percentage")
+        y += 37
+    }
+    for i in 0..fans.len() {
+        let f = fans[i]
+        let n = i.to_i32()
+        let x = 20 + (n % 2) * 206
+        let inset = x + 14
+        let inner = width - 28
+        item(PANEL, 0, x, y, width, height, 0.0, "")
+        item(ICON, 7, inset, y + 12, 16, 16, 0.0, "fanblades.fill")
+        item(LABEL, 0, inset + 23, y + 10, 76, 20, 0.0, "Fan ${n + 1}")
+        let percent = (100.0 * f.fraction).round().to_i32()
+        if manual {
+            let span = (f.high - f.low).to_f64()
+            let rpm = (f.low.to_f64() + span * f.fraction).round().to_i32()
+            item(LABEL, 0, inset + 92, y + 10, inner - 92, 20, 1.0, "${percent}%")
+            item(LABEL, 0, inset, y + 35, inner, 20, 0.0, "Request ${rpm} RPM")
+            item(SLIDER, 20 + n, inset, y + 57, inner, 27, f.fraction, "Fan ${n + 1} speed")
+            item(NOTE, 0, inset, y + 91, inner, 18, 0.0, "Actual ${f.rpm} RPM")
+        } else {
+            let ratio = f.rpm.to_f64() / std.f64.max(1.0, f.high.to_f64())
+            let target = if f.controlled { "Target ${f.target} RPM" } else { "Apple automatic" }
+            item(LABEL, 0, inset + 92, y + 10, inner - 92, 20, 1.0, "${f.rpm} RPM")
+            item(TRACK, 0, inset, y + 44, inner, 6, ratio, "")
+            item(NOTE, 0, inset, y + 61, inner, 18, 0.0, "${f.low}–${f.high} RPM")
+            item(RULE, 0, inset, y + 88, inner, 1, 0.0, "")
+            item(LABEL, 0, inset, y + 98, inner, 20, 0.0, target)
+        }
+        if n % 2 == 1 || i + 1 == fans.len() { y += height + 10 }
+    }
+    if m.mode >= 1 && m.mode <= 3 {
+        let title = if m.details { "Hide PID details  ⌃" } else { "PID details and cooling curve  ⌄" }
+        control(m, BUTTON, 6, 20, y + 5, 400, m.details, title)
+        y += 44
+        if !m.details { return y }
+        caption(20, y + 6, "Live PID")
+        item(LABEL, 101, 20, y + 33, 400, 102, 0.0, "")
+        item(GRAPH, 3, 20, y + 140, 400, 112, 0.0, "Temperature curve · fan range %")
+        caption(20, y + 257, "Fast ramp-up · 15 s cooling hold · slow ramp-down")
+        y += 285
+    }
+    y
+}
+
+priv fn history(m: Model, top: i32) -> i32 needs { Native } {
+    let spans = ["1 h", "6 h", "24 h", "7 d", "30 d"]
+    for i in 0..5 {
+        let id = 30 + i.to_i32()
+        control(m, BUTTON, id, 20 + 81 * i.to_i32(), top, 76, m.hours == hours(id), spans[i])
+    }
+    if !m.history {
+        caption(20, top + 60, "History will appear as readings arrive.")
+        return top + 100
+    }
+    if m.fanless {
+        item(GRAPH, 1, 20, top + 48, 400, 294, 0.0, "Peak temperature · °C")
+        item(NOTE, 0, 20, top + 382, 400, 42, 0.0,
+            "Points show the peak for each interval. Gaps indicate missing readings.")
+        return top + 446
+    }
+    item(GRAPH, 1, 20, top + 48, 400, 184, 0.0, "CPU / GPU peak · °C")
+    item(GRAPH, 2, 20, top + 246, 400, 184, 0.0, "Fastest fan · RPM")
+    top + 444
+}
+
+priv fn settings(m: Model, y: i32) -> i32 needs { Native } {
+    caption(20, y, "Menu bar")
+    control(m, SWITCH, 40, 20, y + 22, 400, m.show_temp, "Show temperature")
+    if !m.fanless {
+        control(m, SWITCH, 41, 20, y + 57, 400, m.show_rpm, "Show fan RPM")
+        control(m, SWITCH, 42, 20, y + 92, 400, m.both, "Show each fan")
+    }
+    let login_y = if m.fanless { y + 57 } else { y + 127 }
+    control(m, SWITCH, 43, 20, login_y, 400, m.login, "Launch at login")
+    let offset: i32 = if m.fanless { 68 } else { 0 }
+    item(RULE, 0, 20, y + 167 - offset, 400, 1, 0.0, "")
+    caption(20, y + 178 - offset, "Keep history")
+    control(m, BUTTON, 44, 20, y + 202 - offset, 128, m.days == 1, "1 day")
+    control(m, BUTTON, 45, 156, y + 202 - offset, 128, m.days == 7, "7 days")
+    control(m, BUTTON, 46, 292, y + 202 - offset, 128, m.days == 30, "30 days")
+    if m.fanless && !m.registered {
+        item(NOTE, 0, 20, y + 180, 400, 40, 0.0, "Temperature history is stored only on this Mac.")
+        item(PANEL, 0, 20, y + 227, 400, 137, 0.0, "")
+        item(ICON, 7, 36, y + 244, 19, 19, 0.0, "laptopcomputer")
+        item(LABEL, 0, 65, y + 244, 330, 22, 0.0, "Passive cooling")
+        item(NOTE, 0, 36, y + 278, 365, 38, 0.0,
+            "This Mac has no fans. Temperature monitoring works without a privileged helper.")
+        item(LABEL, 0, 36, y + 326, 365, 22, 0.0, "${m.sensors} active sensors")
+        item(NOTE, 103, 20, y + 408, 400, 20, 0.0, "")
+        return y + 450
+    }
+    caption(20, y + 260, "Fan-control helper")
+    item(LABEL, 102, 20, y + 282, 400, 22, 0.0, "")
+    control(m, BUTTON, 50, 20, y + 316, 128, false, "Enable helper")
+    control(m, BUTTON, 51, 156, y + 316, 128, false, "Reset helper…")
+    control(m, BUTTON, 52, 292, y + 316, 128, false, "Remove helper")
+    item(NOTE, 0, 20, y + 356, 400, 42, 0.0,
+        "Select Apple automatic before resetting. Use one fan controller at a time.")
+    item(NOTE, 103, 20, y + 413, 400, 20, 0.0, "")
+    y + 450
+}
+
+@export("mfc_ui_render")
+pub fn render(m: Model, fans: [DisplayFan]) -> i32 needs { Native } {
+    item(ICON, 0, 20, 16, 26, 26, 0.0, "fanblades.fill")
+    item(TITLE, 0, 57, 17, 230, 24, 0.0, "Mac Fan Controller")
+    let status = if m.recovery { "Recovery unconfirmed" } else if m.busy { "Updating…" }
+        else if m.demo { "Demo" } else if m.fanless { "Monitoring" } else { mode_name(m.mode) }
+    let level: f64 = if m.recovery || m.warning { 2.0 } else if m.demo || m.busy { 1.0 } else { 0.0 }
+    item(BADGE, 109, 240, 16, 180, 25, level, status)
+    control(m, BUTTON, 4, 340, -36, 87, false, "Quit")
+    control(m, BUTTON, 1, 14, 60, 132, m.tab == 1, if m.fanless { "Sensors" } else { "Control" })
+    control(m, BUTTON, 2, 154, 60, 132, m.tab == 2, "History")
+    control(m, BUTTON, 3, 294, 60, 132, m.tab == 3, "Settings")
+    item(RULE, 0, 0, 102, 440, 1, 0.0, "")
+    let y: i32 = 114
+    if m.warning || m.recovery {
+        item(ALERT, 100, 20, y, 400, 56, 0.0, "")
+        y += 62
+    }
+    if m.busy {
+        item(NOTE, 104, 20, y, 285, 32, 0.0, "")
+        control(m, BUTTON, 5, 325, y, 95, false, "Cancel")
+        y += 42
+    }
+    let bottom = match m.tab {
+        2 => history(m, y),
+        3 => settings(m, y),
+        _ => dashboard(m, fans, y)
+    }
+    item(RULE, 0, 20, -40, 400, 1, 0.0, "")
+    item(NOTE, 105, 20, -28, 300, 18, 0.0, "")
+    bottom + 6
+}

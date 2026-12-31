@@ -1,7 +1,12 @@
-.PHONY: test build dev demo dmg probe
+.PHONY: test build dev demo dmg probe lint format
 
 test:
-	swift test -Xswiftc -warnings-as-errors
+	./tools/test-blood.sh
+	python3 -m unittest discover -s tests-release -v
+lint:
+	./tools/style.sh
+format:
+	./tools/style.sh --write
 build:
 	./tools/build-app.sh
 dev: build

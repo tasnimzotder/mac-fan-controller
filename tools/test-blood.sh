@@ -1,20 +1,13 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if ! command -v blood >/dev/null; then
-  export PATH="$PWD/.build/blood-tool:$PATH"
-fi
-out="$PWD/.build/blood-parity"
-mkdir -p "$out"
-(
-  cd cooling
-  blood check
-  blood lint
-  blood test
-  blood build --release --opt 3 --emit cdylib --emit-header "$out/cooling.h" -o "$out/libcooling.dylib"
-)
-swiftc -O -warnings-as-errors -import-objc-header "$out/cooling.h" \
-  Sources/FanCore/{Models,Controller,ThermalPID,ControlSession}.swift cooling/Parity.swift cooling/Benchmark.swift cooling/BloodSession.swift cooling/SessionTests.swift \
-  -L "$out" -lcooling -Xlinker -rpath -Xlinker "$out" -o "$out/parity"
-"$out/parity"
-if [[ $# == 1 ]]; then "$out/parity" "$1"; fi
+export PATH="$PWD/.build/blood-tool:$PATH"
+(cd app && blood check && blood lint && blood test)
+tools/build-native.sh
+out=.build/native
+clang -target arm64-apple-macos15.0 -Wall -Werror -Wl,-dead_strip -I "$out" \
+  Tests/firmware.c "$out/libmfc.a" -o "$out/sim"
+"$out/sim"
+data=$(mktemp -d .build/ui-check.XXXXXX)
+trap 'rm -rf "$data"' EXIT
+MFC_DATA_DIR="$PWD/$data" "$out/mac-fan-controller" --demo --check-menu

@@ -2,7 +2,7 @@
 
 ## CI
 
-`CI` runs on pull requests, pushes to `main`, and manual dispatch. It validates `VERSION`, runs the Python release-tool tests and Swift core tests with warnings treated as errors, builds the Apple Silicon app/DMG, verifies bundle signatures and DMG integrity, and checks the rendered cask with Ruby and Homebrew style. It uploads the DMG, cask, checksum manifest, and JSON metadata for seven days.
+`CI` runs on pull requests, pushes to `main`, and manual dispatch. It validates `VERSION`, checks formatting, runs the Blood tests, simulates firmware and checks the Python release tools, builds the Apple Silicon app/DMG, verifies bundle signatures and DMG integrity, and checks the rendered cask with Ruby and Homebrew style. It uploads the DMG, cask, checksum manifest, and JSON metadata for seven days.
 
 The job uses read-only repository permissions. It never registers the privileged helper, writes fan speeds, updates login items, or changes the tap. macOS runner builds validate packaging, not physical fan-control behavior across Apple Silicon models.
 

@@ -1,5 +1,4 @@
 .build/
-.swiftpm/
 dist/
 .DS_Store
 *.sqlite3*

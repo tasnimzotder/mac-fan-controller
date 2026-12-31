@@ -1,0 +1,12 @@
+Package {
+    name: "mfc"
+    version: "0.1.0"
+    ffi: Ffi {
+        symbols: [
+            "mfc_step", "mfc_session", "mfc_verify", "mfc_drive", "mfc_io",
+            "mfc_ui_render", "mfc_ui_item", "mfc_plot", "mfc_series",
+            "mfc_reduce", "mfc_sample", "mfc_start", "mfc_sensor",
+            "mfc_prepare", "mfc_statement",
+        ]
+    }
+}
