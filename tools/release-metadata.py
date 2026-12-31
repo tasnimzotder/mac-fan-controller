@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Validate a release and prepare its checksum manifest and Homebrew cask."""
+
 import argparse
 import hashlib
 import json
@@ -7,7 +8,9 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION_RE = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?")
+VERSION_RE = re.compile(
+    r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?"
+)
 
 
 def version_for(tag=None):
@@ -29,15 +32,25 @@ def render(repository, dist, tag=None):
         raise ValueError(f"Missing or empty release artifact: {dmg}")
     sha = hashlib.sha256(dmg.read_bytes()).hexdigest()
     template = (ROOT / ".github/homebrew/mac-fan-controller.rb.template").read_text()
-    cask = template.replace("{{VERSION}}", version).replace("{{SHA256}}", sha).replace("{{REPOSITORY}}", repository)
+    cask = (
+        template.replace("{{VERSION}}", version)
+        .replace("{{SHA256}}", sha)
+        .replace("{{REPOSITORY}}", repository)
+    )
     # Homebrew expands appdir when executing declarative postflight steps.
     unresolved = cask.replace("{{appdir}}", "")
     if "{{" in unresolved or "}}" in unresolved:
         raise ValueError("Cask contains unresolved template fields")
     (dist / "mac-fan-controller.rb").write_text(cask)
     (dist / "SHA256SUMS").write_text(f"{sha}  {name}\n")
-    metadata = {"version": version, "tag": f"v{version}", "dmg_name": name, "sha256": sha,
-                "repository": repository, "prerelease": "-" in version}
+    metadata = {
+        "version": version,
+        "tag": f"v{version}",
+        "dmg_name": name,
+        "sha256": sha,
+        "repository": repository,
+        "prerelease": "-" in version,
+    }
     (dist / "release.json").write_text(json.dumps(metadata, indent=2) + "\n")
     return metadata
 

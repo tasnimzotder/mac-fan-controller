@@ -1,0 +1,45 @@
+namespace mfc
+
+@repr(C) @derive(Copy) pub struct Sizes {
+    count: f64 = -1.0
+    fans: u64 = 0
+    sensors: u64 = 0
+    readings: u64 = 0
+}
+
+extern service Hardware {
+    fn io(s: Session, mut input: Input, mut sizes: Sizes, mut fans: [Fan],
+          mut temperatures: [f64], mut readings: [Reading]) = "mfc_io"
+}
+
+// One lease on the helper queue. Each native operation returns a fresh clock,
+// cancellation flag and topology alongside its result.
+@export("mfc_drive")
+pub fn drive(mut s: Session, mut sizes: Sizes, event: i32, mode: u32, fractions: [f64],
+             mut fans: [Fan], mut temperatures: [f64], mut readings: [Reading]) -> i32 needs { Hardware } {
+    if event == STATUS || (event == TICK && !s.owned && !s.recovery) { return DONE }
+    let input = Input { reply: event, manual_count: fractions.len() }
+    sizes = Sizes {}
+    loop {
+        Hardware.io(s, mut input, mut sizes, mut fans, mut temperatures, mut readings)
+        if sizes.fans > fans.len() || sizes.sensors > temperatures.len() ||
+            sizes.readings > readings.len() {
+            return 0
+        }
+        if input.reply == SAMPLE {
+            for i in 0..sizes.fans {
+                if !s.owned {
+                    fans[i].cooling = -1.0
+                    fans[i].target = 0.0
+                }
+                fans[i].manual = if i < fractions.len() { fractions[i] } else { 0.0 }
+            }
+        }
+        s.wait = 0.0
+        let action = advance(mut s, input, mode, mut fans[0..sizes.fans], temperatures[0..sizes.sensors],
+                             readings[0..sizes.readings], sizes.count)
+        s.action = action
+        if action <= DONE { return action }
+        input.reply = action
+    }
+}

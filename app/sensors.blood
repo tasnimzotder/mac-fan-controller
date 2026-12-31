@@ -1,0 +1,82 @@
+namespace mfc
+
+// Candidate AppleSMC temperature keys, grouped by Apple M-series generation.
+// These case-sensitive four-byte identifiers come from the hardware research
+// in docs/SOURCE_RESEARCH.md. Variants of one chip expose different subsets.
+// Zero ends discovery. Once detected, every sensor must remain readable for
+// the helper to keep an override. Never substitute a battery temperature.
+@export("mfc_sensor")
+pub fn sensor(chip: i32, index: u64) -> u32 {
+    let key = match chip {
+        // Apple M1
+        1 => {
+            let keys = [
+                "Tg05", "Tg0D", "Tg0L", "Tg0T", "Tp01", "Tp05", "Tp09", "Tp0D",
+                "Tp0H", "Tp0L", "Tp0P", "Tp0T", "Tp0X", "Tp0b",
+            ]
+            if index >= keys.len() { return 0 }
+            keys[index].clone()
+        },
+        // Apple M2
+        2 => {
+            let keys = [
+                "Tg0f", "Tg0j", "Tp01", "Tp05", "Tp09", "Tp0D", "Tp0X", "Tp0b",
+                "Tp0f", "Tp0j", "Tp1h", "Tp1l", "Tp1p", "Tp1t",
+            ]
+            if index >= keys.len() { return 0 }
+            keys[index].clone()
+        },
+        // Apple M3
+        3 => {
+            let keys = [
+                "Te05", "Te0L", "Te0P", "Te0S", "Tf04", "Tf09", "Tf0A", "Tf0B",
+                "Tf0D", "Tf0E", "Tf14", "Tf18", "Tf19", "Tf1A", "Tf24", "Tf28",
+                "Tf29", "Tf2A", "Tf44", "Tf49", "Tf4A", "Tf4B", "Tf4D", "Tf4E",
+            ]
+            if index >= keys.len() { return 0 }
+            keys[index].clone()
+        },
+        // Apple M4
+        4 => {
+            let keys = [
+                "Te05", "Te09", "Te0H", "Te0S", "Tg0G", "Tg0H", "Tg0K", "Tg0L",
+                "Tg0d", "Tg0e", "Tg0j", "Tg0k", "Tg1U", "Tg1k", "Tp01", "Tp05",
+                "Tp09", "Tp0D", "Tp0V", "Tp0Y", "Tp0b", "Tp0e",
+            ]
+            if index >= keys.len() { return 0 }
+            keys[index].clone()
+        },
+        // Apple M5
+        5 => {
+            let keys = [
+                "Tg0U", "Tg0X", "Tg0d", "Tg0g", "Tg0j", "Tg1Y", "Tg1c", "Tg1g",
+                "Tp00", "Tp04", "Tp08", "Tp0C", "Tp0G", "Tp0K", "Tp0O", "Tp0R",
+                "Tp0U", "Tp0X", "Tp0a", "Tp0d", "Tp0g", "Tp0j", "Tp0m", "Tp0p",
+                "Tp0u", "Tp0y",
+            ]
+            if index >= keys.len() { return 0 }
+            keys[index].clone()
+        },
+        _ => { return 0 }
+    }
+    // The native adapter converts this FourCC to four bytes in network order.
+    let b = std.bytes.of_str(key).view_of()
+    if b.len() != 4 { return 0 }
+    b[0].to_u32() * 16777216 + b[1].to_u32() * 65536 + b[2].to_u32() * 256 + b[3].to_u32()
+}
+
+test "probe each generation once per key and stop at the end" {
+    let sizes = [14u64, 14, 24, 22, 26]
+    for i in 0..sizes.len() {
+        let chip = i.to_i32() + 1
+        for j in 0..sizes[i] {
+            let code = sensor(chip, j)
+            assert code != 0
+            for k in 0..j { assert sensor(chip, k) != code }
+        }
+        assert sensor(chip, sizes[i]) == 0
+    }
+    assert sensor(2, 0) == 0x54673066
+    assert sensor(2, 2) == 0x54703031
+    assert sensor(6, 0) == 0
+}

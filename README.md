@@ -2,11 +2,11 @@
 <h1 align="center">Mac Fan Controller</h1>
 <p align="center">Native cooling controls, right in your Mac's menu bar.</p>
 
-Blood defines the [menu screens](menu/README.md), interaction rules and chart geometry. AppKit renders the native popover without a Dock icon. The default is Apple automatic. Optional performance, balanced, quiet, turbo, and manual modes use a separate privileged helper. Settings and temperature/RPM history live in a local SQLite database.
+Blood defines the [menu screens, application state, charts and fan controller](app/README.md). AppKit renders the native popover without a Dock icon. The default is Apple automatic. Optional performance, balanced, quiet, turbo, and manual modes use a separate privileged helper. Settings and temperature/RPM history live in a local SQLite database.
 
 - Configurable temperature and fan RPM in the menu bar, including both fans.
 - Independent manual sliders or synchronized control relative to each fan's range.
-- Live PID diagnostics: gains, temperature error/rate, P/I/D contributions, demand, limits, and per-fan targets.
+- Live PID diagnostics with filtered temperature, setpoint, temperature rate, P/I/D contributions, demand, and per-fan targets.
 - Performance cooling with temperature curves, filtered PID feedback with anti-windup, hysteresis, quick ramp-up, and gradual ramp-down.
 - Thermal-pressure/high-temperature override, helper heartbeat, and crash-recovery marker.
 - Temperature and fan-speed charts; 1, 7, or 30 days of history.
@@ -21,11 +21,10 @@ SMC access is undocumented and can change with firmware/macOS. There is no chip-
 
 ## Build and run
 
-Requires Apple Silicon, macOS 15 or newer, Xcode or Command Line Tools with Swift 5.9+, and Blood 0.0.28 at build time. The [Blood control engine](cooling/README.md) links statically into the helper. The packaged app links the Blood menu separately. Bare SwiftPM builds retain the SwiftUI reference screens. For macOS 13 and 14 use [v0.1.8-alpha](https://github.com/tasnimzotder/mac-fan-controller/releases/tag/v0.1.8-alpha). No Node, Rust, external Swift package, or network service is required at runtime.
+Build on Apple Silicon with macOS 15 or newer, Xcode Command Line Tools and Blood 0.0.28. Both executables link the same Blood package. Objective-C and C connect it to AppKit, Service Management, XPC, SQLite and AppleSMC. For macOS 13 and 14 use [v0.1.8-alpha](https://github.com/tasnimzotder/mac-fan-controller/releases/tag/v0.1.8-alpha).
 
 ```sh
 tools/setup-blood.sh  # download and verify the pinned compiler
-tools/test-blood.sh   # compare the engines without accessing hardware
 make test
 make build
 make dev       # real read-only monitoring; control remains Apple automatic
@@ -64,9 +63,15 @@ Demo data: `demo.sqlite3` in the same directory. `MFC_DATA_DIR=/temporary/path` 
 ## Verification
 
 ```sh
-swift test -Xswiftc -warnings-as-errors
+python3 -m venv .build/format
+.build/format/bin/pip install -r tools/format-requirements.txt
+brew install shellcheck  # if missing
+make format              # apply Google clang-format, shfmt, Ruff and Blood lint fixes
+make lint                # check without rewriting source
+make test
+make dmg
 python3 tools/verify-bundle.py
-hdiutil verify dist/MacFanController_v0.1.0-alpha_aarch64.dmg
+hdiutil verify "dist/MacFanController_v$(cat VERSION)_aarch64.dmg"
 ```
 
 Hardware fan writes, helper authorization, crash recovery on actual fans, and launch-at-login behavior still require device-level validation. CI and tests cannot replace it.

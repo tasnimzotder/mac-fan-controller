@@ -49,15 +49,16 @@ jobs:
           python3 tools/release-metadata.py --check-version --tag "$RELEASE_TAG"
           test "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
           git merge-base --is-ancestor HEAD origin/main
-      - name: Verify release tooling and Swift core
+      - name: Install pinned Blood compiler
+        run: tools/setup-blood.sh
+      - name: Check formatting and lint
         run: |
-          set -euo pipefail
-          python3 -m unittest discover -s tests-release -v
-          swift test -Xswiftc -warnings-as-errors
-      - name: Verify Blood toolchain and run control parity tests
-        run: |
-          tools/setup-blood.sh
-          tools/test-blood.sh
+          python3 -m venv .build/format
+          .build/format/bin/pip install -r tools/format-requirements.txt
+          command -v shellcheck || brew install shellcheck
+          make lint
+      - name: Test Blood, native bindings and release tools
+        run: make test
       - name: Build and verify app and DMG
         run: |
           set -euo pipefail

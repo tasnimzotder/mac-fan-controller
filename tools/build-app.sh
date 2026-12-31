@@ -3,17 +3,15 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(cat VERSION)
 build_version=${MFC_BUILD_NUMBER:-${version%%-*}}
-configuration=${MFC_BUILD_CONFIGURATION:-release}
 sign_identity=${MFC_SIGN_IDENTITY:--}
-./tools/build-blood-helper.sh
-./tools/build-blood-ui.sh
-binary_dir=$(swift build -c "$configuration" --arch arm64 --show-bin-path)
+./tools/build-native.sh
+binary_dir=.build/native
 app="dist/Mac Fan Controller.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Library/LaunchDaemons"
-cp "$binary_dir/mac-fan-controller" "$app/Contents/MacOS/"
-cp ".build/blood-helper/mfc-helper" "$app/Contents/MacOS/"
+cp -c "$binary_dir/mac-fan-controller" "$app/Contents/MacOS/"
+cp -c "$binary_dir/mfc-helper" "$app/Contents/MacOS/"
 if [ -f assets/AppIcon.icns ]; then cp assets/AppIcon.icns "$app/Contents/Resources/"; fi
-cat > "$app/Contents/Info.plist" <<PLIST
+cat >"$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>

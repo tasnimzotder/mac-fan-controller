@@ -26,14 +26,16 @@ jobs:
           persist-credentials: false
       - name: Validate release version
         run: python3 tools/release-metadata.py --check-version
-      - name: Verify release tooling
-        run: python3 -m unittest discover -s tests-release -v
-      - name: Test Swift core
-        run: swift test -Xswiftc -warnings-as-errors
-      - name: Verify Blood toolchain and run control parity tests
+      - name: Install pinned Blood compiler
+        run: tools/setup-blood.sh
+      - name: Check formatting and lint
         run: |
-          tools/setup-blood.sh
-          tools/test-blood.sh
+          python3 -m venv .build/format
+          .build/format/bin/pip install -r tools/format-requirements.txt
+          command -v shellcheck || brew install shellcheck
+          make lint
+      - name: Test Blood, native bindings and release tools
+        run: make test
       - name: Build and verify app and DMG
         run: |
           set -euo pipefail

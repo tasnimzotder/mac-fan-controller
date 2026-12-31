@@ -1,0 +1,98 @@
+namespace mfc
+
+priv fn live() -> Client {
+    Client {
+        installed: true, busy: false, pending: false, demo: false, sleeping: false,
+        registered: true, connected: true, recovery: false, competitor: false,
+        sensors: true, mode: 1
+    }
+}
+
+test "recovery permits release but never requests a preset" {
+    let c = live()
+    assert poll(c) == SEND
+    c.recovery = true
+    assert poll(c) == PROBE
+    assert request(c, 1) == -6
+    assert request(c, 0) == SEND
+    c.connected = false
+    c.registered = false
+    assert request(c, 0) == -6
+    assert poll(c) == 0
+}
+
+test "demo, sleep, stale sensors and competing apps" {
+    let c = live()
+    c.sensors = false
+    assert request(c, 4) == -4
+    c.competitor = true
+    assert request(c, 2) == -3
+    c.sleeping = true
+    assert poll(c) == 0
+    assert request(c, 0) == SEND
+    c.demo = true
+    assert request(c, 3) == LOCAL
+    assert poll(c) == 0
+}
+
+test "empty intervals and missing temperatures break the line" {
+    let points = [
+        Point { time: 0.0, value: 40.0, x: 0.0, y: 0.0, join: false },
+        Point { time: 60.0, value: 60.0, x: 0.0, y: 0.0, join: false },
+        Point { time: 240.0, value: 50.0, x: 0.0, y: 0.0, join: false },
+        Point { time: 300.0, value: -1.0, x: 0.0, y: 0.0, join: false },
+        Point { time: 360.0, value: 45.0, x: 0.0, y: 0.0, join: false },
+    ]
+    let axis = plot(mut points, 1, 3600.0, 1, 0.0)
+    assert axis.low == 35.0 && axis.high == 65.0
+    assert points[1].join && !points[2].join && !points[4].join
+}
+
+priv fn display_fan() -> DisplayFan {
+    DisplayFan { low: 2000, high: 6000, rpm: 2500, target: 0, controlled: false, fraction: 0.5 }
+}
+
+test "only a successful reply commits a live mode and lost sensors request release" {
+    let m = start(false)
+    let fans = [display_fan()]
+    let c = live()
+    m.registered = true
+    m.ready = true
+    assert reduce(mut m, mut fans, c, 11, 0.0) == COMMAND + 1
+    assert m.mode == 0 && m.busy
+    assert reduce(mut m, mut fans, c, SUCCESS, 1.0) == 0
+    assert m.mode == 1 && !m.busy
+    m.ready = false
+    assert reduce(mut m, mut fans, c, POLL, 0.0) == COMMAND
+    assert reduce(mut m, mut fans, c, SUSPEND, 0.0) == CANCEL
+    assert m.recovery && m.mode == 0
+    assert reduce(mut m, mut fans, c, POLL, 0.0) == QUERY
+}
+
+test "manual sync respects independent fan ranges and rejects invalid values" {
+    let m = start(true)
+    let fans = [display_fan(), display_fan()]
+    let c = live()
+    assert reduce(mut m, mut fans, c, 15, 0.0) == SAVE
+    assert reduce(mut m, mut fans, c, 21, 0.8) == SAVE
+    assert fans[0].fraction == 0.8 && fans[1].fraction == 0.8
+    assert reduce(mut m, mut fans, c, 29, 0.0) == SAVE
+    assert reduce(mut m, mut fans, c, 20, 0.4) == SAVE
+    assert reduce(mut m, mut fans, c, 21, 1.1) == -1
+    assert fans[0].fraction == 0.4 && fans[1].fraction == 0.8
+    assert reduce(mut m, mut fans, c, POLL, 0.0) == 0
+}
+
+test "partial sensor input is visible but control stays disabled" {
+    let m = start(false)
+    let fans = [display_fan()]
+    let raw = [Raw { rpm: 2500.0, low: 2000.0, high: 6000.0, target: 0.0, mode: 3.0 }]
+    let temps = [58.5f64, 62.1]
+    assert sample(mut m, mut fans, raw, temps, 0, 0)
+    assert m.peak == 62.1 && m.temp == 62 && m.rpm == 2500 && !m.ready
+    assert sample(mut m, mut fans, raw, temps, 0, 1)
+    assert m.ready
+    raw[0].high = 1000.0
+    assert !sample(mut m, mut fans, raw, temps, 0, 1)
+    assert !m.ready
+}
