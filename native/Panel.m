@@ -119,8 +119,15 @@ static NSScrollView *scroll;
   bool tab = n >= 1 && n <= 3, mode = n >= 10 && n <= 15, key = tab || n == 4;
   bool highlight = self.selected || (self.enabled && (self.hover || self.highlighted));
   if (highlight || !key) box(self.bounds, 7, highlight ? SELECTED : RAISED);
+  if (self.selected && !tab) {
+    box(self.bounds, 7, ink(0xd6efe9, 0x18342f));
+    [[MINT colorWithAlphaComponent:.45] setStroke];
+    [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, .5, .5) xRadius:7
+                                     yRadius:7] stroke];
+  }
   NSColor *color =
       !self.enabled ? NSColor.disabledControlTextColor : (highlight || mode ? FG : MUTED);
+  if (self.selected && !tab) color = MINT;
   if (tab || mode) {
     NSArray *names = @[
       @"waveform.path.ecg", @"chart.xyaxis.line", @"gearshape", @"apple.logo", @"bolt.fill",
@@ -188,7 +195,10 @@ static NSScrollView *scroll;
       box(b, 3, MINT);
       return;
     case 11:
-      symbol(self.item.text, b, self.item.identifier ? MUTED : MINT);
+      symbol(self.item.text, b,
+             self.item.identifier == 5                            ? ink(0xab5412, 0xffae79)
+             : self.item.identifier >= 6 || !self.item.identifier ? MINT
+                                                                  : MUTED);
       return;
     case 12: {
       for (int i = 0; i < 2; i++) {
@@ -205,6 +215,19 @@ static NSScrollView *scroll;
       }
       text(v < 0 ? @"—" : [NSString stringWithFormat:@"%.0f°", v], w / 2, 52, 35, FG, true, true);
       text(self.item.text, w / 2, 98, 11, MUTED, false, true);
+      return;
+    }
+    case 14: {
+      NSColor *color = v == 2 ? NSColor.systemOrangeColor : v == 1 ? ink(0x285aad, 0x91b6ff) : MINT;
+      CGFloat width = [self.item.text sizeWithAttributes:@{
+                        NSFontAttributeName : [NSFont systemFontOfSize:12
+                                                                weight:NSFontWeightSemibold]
+                      }]
+                          .width +
+                      35;
+      box(NSMakeRect(w - width, 0, width, h), h / 2, [color colorWithAlphaComponent:.12]);
+      box(NSMakeRect(w - width + 10, 9, 7, 7), 3.5, color);
+      text(self.item.text, w - width + 23, 5, 12, color, true, false);
       return;
     }
     case 13:
@@ -228,39 +251,65 @@ static NSScrollView *scroll;
   line.lineWidth = 2;
   line.lineJoinStyle = NSLineJoinStyleRound;
   NSColor *color = self.item.identifier == 2 ? ink(0x285aad, 0x91b6ff) : MINT;
+  NSPoint mouse = [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
+  bool hovering = self.window.visible && NSPointInRect(mouse, b);
+  CGFloat nearest = 12;
+  int selected = -1;
+  NSBezierPath *area = [NSBezierPath bezierPath];
+  double first = 0;
+  // Close each continuous run separately, leaving missing intervals empty.
   for (int i = 0; i < count; i++) {
     mfc_Point p = points[i];
     if (p.value < 0 || p.x < 0) continue;
     NSPoint at = NSMakePoint(left + p.x * width, top + (1 - p.y) * height);
-    if (!p.join || !line.elementCount)
+    if (!p.join || !line.elementCount) {
       [line moveToPoint:at];
-    else
+      first = at.x;
+      [area moveToPoint:at];
+    } else {
       [line lineToPoint:at];
-    if (i + 1 == count || !points[i + 1].join) box(NSMakeRect(at.x - 3, at.y - 3, 6, 6), 3, color);
+      [area lineToPoint:at];
+    }
+    if (i + 1 == count || !points[i + 1].join || points[i + 1].value < 0) {
+      [area lineToPoint:NSMakePoint(at.x, top + height)];
+      [area lineToPoint:NSMakePoint(first, top + height)];
+      [area closePath];
+      box(NSMakeRect(at.x - 3, at.y - 3, 6, 6), 3, color);
+    }
+    CGFloat distance = fabs(at.x - mouse.x);
+    if (hovering && distance < nearest) {
+      selected = i;
+      nearest = distance;
+    }
   }
+  if (!line.elementCount) {
+    text(@"No readings in this range", w / 2, h / 2, 12, MUTED, false, true);
+    return;
+  }
+  NSGradient *fill =
+      [[NSGradient alloc] initWithStartingColor:[color colorWithAlphaComponent:.24]
+                                    endingColor:[color colorWithAlphaComponent:.015]];
+  [fill drawInBezierPath:area angle:90];
   [color setStroke];
   [line stroke];
-  if (!self.window.visible) return;
-  NSPoint mouse = [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
-  if (!NSPointInRect(mouse, b)) return;
-  CGFloat nearest = 12;
-  for (size_t i = 0; i < count; ++i) {
-    mfc_Point p = points[i];
-    CGFloat distance = fabs(left + p.x * width - mouse.x);
-    if (p.value < 0 || distance >= nearest) continue;
-    nearest = distance;
-    NSString *stamp =
-        curve
-            ? [NSString stringWithFormat:@"%.0f °C", p.time]
+  if (selected < 0) return;
+  mfc_Point p = points[selected];
+  double x = left + p.x * width, y = top + (1 - p.y) * height;
+  box(NSMakeRect(x - .5, top, 1, height), 0, [color colorWithAlphaComponent:.6]);
+  box(NSMakeRect(x - 5, y - 5, 10, 10), 5, RAISED);
+  box(NSMakeRect(x - 3.5, y - 3.5, 7, 7), 3.5, color);
+  NSString *stamp =
+      curve ? [NSString stringWithFormat:@"%.0f °C", p.time]
             : [NSDateFormatter localizedStringFromDate:[NSDate dateWithTimeIntervalSince1970:p.time]
                                              dateStyle:model.hours > 24 ? NSDateFormatterShortStyle
                                                                         : NSDateFormatterNoStyle
                                              timeStyle:NSDateFormatterShortStyle];
-    NSString *unit = curve ? @"%" : self.item.identifier == 1 ? @"°C" : @"RPM";
-    box(NSMakeRect(w - 182, 7, 176, 26), 5, RAISED);
-    text([NSString stringWithFormat:@"%@  ·  %.1f %@", stamp, p.value, unit], w - 94, 12, 11, color,
-         true, true);
-  }
+  NSString *unit = curve ? @"%" : self.item.identifier == 1 ? @"°C" : @"RPM";
+  NSString *value =
+      [NSString stringWithFormat:self.item.identifier == 2 ? @"%.0f" : @"%.1f", p.value];
+  box(NSMakeRect(w - 198, 7, 191, 26), 5, RAISED);
+  text([NSString stringWithFormat:@"%@  ·  %@ %@", stamp, value, unit], w - 102, 12, 11, color,
+       true, true);
 }
 @end
 
@@ -419,6 +468,10 @@ void render(void) {
   panel();
   static int previous;
   CGFloat offset = previous == model.tab ? scroll.contentView.bounds.origin.y : 0;
+  static bool expanded;
+  bool showDetails = model.tab == 1 && model.mode >= 1 && model.mode <= 3 && model.details;
+  if (showDetails != expanded) offset = showDetails ? 390 : 0;
+  expanded = showDetails;
   previous = model.tab;
   items = [NSMutableArray array];
   int bottom = mfc_ui_render(&model, displayFans, latest.count);
@@ -448,6 +501,10 @@ void checkMenu(void) {
   perform(11, 0);
   assert(model.mode == 1);
   capture(@"performance");
+  perform(6, 0);
+  assert(model.details);
+  perform(6, 0);
+  assert(!model.details);
   perform(15, 0);
   perform(20, .7);
   assert(model.mode == 5 && displayFans[1].fraction == .7);
@@ -465,6 +522,11 @@ void checkMenu(void) {
   latest.count = 0;
   perform(1, 0);
   capture(@"monitor");
+  perform(3, 0);
+  capture(@"passive-settings");
+  root.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+  perform(1, 0);
+  capture(@"light");
   assert(!pending && !warning && !blood_last_trap_code());
   puts("Menu and demo checks passed");
 }

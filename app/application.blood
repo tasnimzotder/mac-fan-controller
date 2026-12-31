@@ -6,7 +6,7 @@ pub fn start(demo: bool) -> Model {
         tab: 1, mode: 0, temp: -1, rpm: -1, hours: 1, days: 7,
         show_temp: true, show_rpm: true, both: false, login: false, sync: true,
         demo: demo, ready: false, registered: false, busy: false, recovery: false,
-        warning: false, history: false, fanless: false, pressure: 0, sensors: 0, peak: -1.0
+        warning: false, history: false, fanless: false, details: false, pressure: 0, sensors: 0, peak: -1.0
     }
 }
 
@@ -123,6 +123,7 @@ pub fn reduce(mut m: Model, mut fans: [DisplayFan], env: Client, code: i32, valu
         return 0
     }
     let id = event(m, code)
+    if id == 6 { m.details = !m.details }
     if id >= 1 && id <= 3 { m.tab = id }
     if id >= 10 && id <= 15 { return apply(mut m, c, id - 10, true) }
     if id >= 20 && id <= 29 {

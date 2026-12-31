@@ -33,7 +33,7 @@ make probe     # JSON snapshot, no fan writes
 make dmg
 ```
 
-`dist/Mac Fan Controller.app` is the built app. Copy it to `/Applications` before enabling the helper or launch at login. In Settings, choose **Enable helper** and approve it in macOS Login Items & Extensions if prompted. Monitoring does not require an administrator. Every launch and wake defaults to Apple automatic.
+`dist/Mac Fan Controller.app` is the built app. Copy it to `/Applications` before enabling the helper or launch at login. In Settings, choose **Enable helper** and approve it in macOS Login Items & Extensions if prompted. Monitoring does not require an administrator. Normal launches and wake default to Apple automatic. Starting the installed app with `--performance` explicitly requests Performance for that session through the same checks as the menu.
 
 Builds are ad-hoc signed and not notarized. For a Developer ID build, set `MFC_SIGN_IDENTITY` to your signing identity; public distribution should also notarize the DMG.
 

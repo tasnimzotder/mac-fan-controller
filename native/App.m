@@ -204,6 +204,9 @@ void update(void) {
                                           return e;
                                         }];
   update();
+  // A one-shot launch request still goes through the standard Blood action
+  // guard. Login and wake always start in automatic mode.
+  if (flag(@"--performance") && installed() && !model.demo) perform(11, 0);
   [NSTimer scheduledTimerWithTimeInterval:2
                                   repeats:YES
                                     block:^(NSTimer *timer) {
